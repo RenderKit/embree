@@ -20,6 +20,8 @@
 
 #include "../../../common/simd/simd.h"
 
+#include <new>
+
   /*! Ray structure. */
   struct __aligned(16) Ray
   {
@@ -83,10 +85,10 @@ __forceinline void init_Ray(Ray &ray,
                             float tfar = embree::inf, 
                             float time = 0.0f, 
                             int mask = -1,
-                            unsigned int geomID = RTC_INVALID_GEOMETRY_ID, 
+                            unsigned int geomID = RTC_INVALID_GEOMETRY_ID,
                             unsigned int primID = RTC_INVALID_GEOMETRY_ID)
 {
-  ray = Ray(org,dir,tnear,tfar,time,mask,geomID,primID);
+  new (&ray) Ray(org,dir,tnear,tfar,time,mask,geomID,primID);
 }
 
 typedef Ray Ray1;
