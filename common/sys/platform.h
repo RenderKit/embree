@@ -62,6 +62,13 @@
 #define EMBREE_ARM64
 #endif
 
+/* The combination of Arm64 and MSVC needs special handling for its types:
+ * float32x4_t, int32x4_t, __m128, and __m128i are all the same __n128 union.
+ * `clang-cl.exe` defines `_MSC_VER`, so we need to check not `__clang__`. */
+#if defined(EMBREE_ARM64) && defined(_MSC_VER) && !defined(__clang__)
+#define EMBREE_ARM64_MSVC
+#endif
+
 #if defined(__X86_64__) || defined(EMBREE_ARM64)
 #define __64BIT__
 #endif

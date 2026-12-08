@@ -27,7 +27,7 @@ namespace embree
     
     enum  { size = 4 };                                 // number of SIMD elements
     // See vboolf4_sse2.h for why the wrapper is restricted to MSVC/ARM64.
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     union { __m128_wrapper v; float f[4]; int i[4]; };  // data
 #else
     union { __m128 v; float f[4]; int i[4]; };          // data
@@ -44,7 +44,7 @@ namespace embree
     __forceinline vfloat4& operator =(const vfloat4& other) { v = other.v; return *this; }
 
     __forceinline vfloat(__m128 a) : v(a) {}
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     __forceinline operator const __m128&() const { return v.data; }
     __forceinline operator       __m128&()       { return v.data; }
 #else
@@ -611,7 +611,7 @@ namespace embree
 #if defined(EMBREE_ARM64)
       template<int i0, int i1, int i2, int i3>
       __forceinline vfloat4 shuffle(const vfloat4& v) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
           return vreinterpretq_f32_u8(vqtbl1q_u8( (uint8x16_t)v.v, _MN_SHUFFLE(i0, i1, i2, i3)));
 #else
           // Avoids C4576 (no mixing C+CPP syntax), and C4002 (comma inside macro invocation)
@@ -621,7 +621,7 @@ namespace embree
       }
       template<int i0, int i1, int i2, int i3>
       __forceinline vfloat4 shuffle(const vfloat4& a, const vfloat4& b) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
           return vreinterpretq_f32_u8(vqtbl2q_u8( (uint8x16x2_t){(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
 #else
           // Avoids C4576 (no mixing C+CPP syntax), and C4002 (comma inside macro invocation)
