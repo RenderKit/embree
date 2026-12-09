@@ -1,0 +1,33 @@
+## Copyright 2026 Intel Corporation
+## SPDX-License-Identifier: Apache-2.0
+
+name: format
+
+permissions: read-all
+
+on:
+  pull_request:
+
+jobs:
+  clang-format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install clang-format
+        run: sudo apt-get update && sudo apt-get install -y clang-format-18
+
+      # Only lines changed by the PR are checked, so existing code does not
+      # need to be reformatted.
+      - name: Check formatting of changed lines
+        run: |
+          base=$(git merge-base origin/${{ github.base_ref }} HEAD)
+          diff=$(git clang-format-18 --binary clang-format-18 --diff \
+                   --extensions c,cc,cpp,cxx,h,hh,hpp,hxx,cuh,cu "$base" HEAD -- . ':!third-party' ':!external' || true)
+          if [ -n "$diff" ] && [ "$diff" != "no modified files to format" ] && [ "$diff" != "clang-format did not modify any files" ]; then
+            echo "$diff"
+            echo "::error::Changed lines do not conform to .clang-format. Run 'git clang-format' and amend your commits."
+            exit 1
+          fi
