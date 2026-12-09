@@ -598,9 +598,16 @@ namespace embree
         return 0;
       return 1;
     };
+    case RTC_DEVICE_PROPERTY_SYCL_RAY_QUERY_SUPPORTED: {
+      DeviceGPU* gpu = dynamic_cast<DeviceGPU*>(this);
+      if (!gpu)
+        return 0;
+      return gpu->getRayQuerySupported() ? 1 : 0;
+    };
 #else
     case RTC_DEVICE_PROPERTY_CPU_DEVICE:  return 1;
     case RTC_DEVICE_PROPERTY_SYCL_DEVICE: return 0;
+    case RTC_DEVICE_PROPERTY_SYCL_RAY_QUERY_SUPPORTED: return 0;
 #endif
 
     default: throw_RTCError(RTC_ERROR_INVALID_ARGUMENT, "unknown readable property"); break;
@@ -638,6 +645,24 @@ namespace embree
   }
 
 #if defined(EMBREE_SYCL_SUPPORT)
+
+  /* Checks if the device supports ray queries. This is not an error condition on its own: the
+   * result is only recorded so that applications can query it through
+   * RTC_DEVICE_PROPERTY_SYCL_RAY_QUERY_SUPPORTED and report a meaningful error. */
+  static bool queryRayQuerySupport(const sycl::device& device)
+  {
+    if (device.get_platform().get_backend() != sycl::backend::ext_oneapi_level_zero)
+      return false;
+    return ZeWrapper::rayQuerySupported(sycl::get_native<sycl::backend::ext_oneapi_level_zero>(device));
+  }
+
+  static void warnIfRayQueryUnsupported(State& state, const sycl::device& device, bool supported)
+  {
+    if (supported || !state.verbosity(1))
+      return;
+    std::cout << "  WARNING: SYCL device \"" << device.get_info<sycl::info::device::name>()
+              << "\" does not support ray queries. Ray tracing on this device will not work." << std::endl;
+  }
 
   DeviceGPU::DeviceGPU(sycl::context sycl_context, const char* cfg)
     : Device(cfg), gpu_context(sycl_context)
@@ -701,7 +726,10 @@ namespace embree
       ZeWrapper::zeRTASParallelOperationDestroyExt(hParallelOperation);
 
     gpu_maxWorkGroupSize = getGPUDevice().get_info<sycl::info::device::max_work_group_size>();
-    gpu_maxComputeUnits  = getGPUDevice().get_info<sycl::info::device::max_compute_units>();    
+    gpu_maxComputeUnits  = getGPUDevice().get_info<sycl::info::device::max_compute_units>();
+
+    /* check if ray queries are supported by the device */
+    gpu_rayQuerySupported = queryRayQuerySupport(getGPUDevice());
 
     if (State::verbosity(1))
     {
@@ -710,9 +738,11 @@ namespace embree
       std::cout << "    Device              : " << getGPUDevice().get_info<sycl::info::device::name>() << std::endl;
       std::cout << "    Max Work Group Size : " << gpu_maxWorkGroupSize << std::endl;
       std::cout << "    Max Compute Units   : " << gpu_maxComputeUnits  << std::endl;
+      std::cout << "    Ray Query Supported : " << (gpu_rayQuerySupported ? "YES" : "NO") << std::endl;
       std::cout << std::endl;
     }
-    
+    warnIfRayQueryUnsupported(*this, getGPUDevice(), gpu_rayQuerySupported);
+
     dispatchGlobalsPtr = zeRTASInit(gpu_device, gpu_context);
   }
 
@@ -741,6 +771,8 @@ namespace embree
 
   void DeviceGPU::setSYCLDevice(const sycl::device sycl_device_in) {
     gpu_device = sycl_device_in;
+    gpu_rayQuerySupported = queryRayQuerySupport(gpu_device);
+    warnIfRayQueryUnsupported(*this, gpu_device, gpu_rayQuerySupported);
   }
 
   // turn off deprecation warning for host_unified_memory property usage.
