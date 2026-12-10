@@ -3639,6 +3639,140 @@ namespace embree
     }
   };
 
+  /* Verifies that the bounds of scenes containing motion blurred instances
+   * with quaternion transformations stay conservative, by checking the scene
+   * linear bounds against transformed geometry points, and by shooting rays
+   * through the transformed geometry against a static reference scene
+   * constructed from rtcGetGeometryTransform. */
+  struct InstanceQuaternionMotionBoundsTest : public VerifyApplication::Test
+  {
+    InstanceQuaternionMotionBoundsTest (std::string name, int64_t isa)
+      : VerifyApplication::Test(std::move(name),isa,VerifyApplication::TEST_SHOULD_PASS) {}
+
+    /* creates a scene containing a single (optionally transformed) rectangle mesh */
+    static RTCScene rectangle(RTCDevice device, const float* m)
+    {
+      RTCScene scene = rtcNewScene(device);
+      RTCGeometry mesh = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_TRIANGLE);
+      float* v = (float*) rtcSetNewGeometryBuffer(mesh, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT3, 3*sizeof(float), 4);
+      const float p[4][3] = { {2.f,-0.5f,0.f}, {4.f,-0.5f,0.f}, {4.f,0.5f,0.f}, {2.f,0.5f,0.f} };
+      for (int i = 0; i < 4; ++i)
+        for (int k = 0; k < 3; ++k)
+          v[3*i+k] = m ? m[k]*p[i][0] + m[3+k]*p[i][1] + m[6+k]*p[i][2] + m[9+k] : p[i][k];
+      unsigned* idx = (unsigned*) rtcSetNewGeometryBuffer(mesh, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT3, 3*sizeof(unsigned), 2);
+      const unsigned triangles[6] = {0,1,2,0,2,3};
+      for (int i = 0; i < 6; ++i) idx[i] = triangles[i];
+      rtcCommitGeometry(mesh);
+      rtcAttachGeometry(scene,mesh);
+      rtcReleaseGeometry(mesh);
+      rtcCommitScene(scene);
+      AssertNoError(device);
+      return scene;
+    }
+
+    static bool intersect(RTCScene scene, float time, float x, float y)
+    {
+      RTCRayHit ray = makeRay(Vec3fa(x,y,1.f),Vec3fa(0.f,0.f,-1.f));
+      ray.ray.time = time;
+      rtcIntersect1(scene,&ray);
+      return ray.hit.geomID != RTC_INVALID_GEOMETRY_ID;
+    }
+
+    VerifyApplication::TestReturnValue run(VerifyApplication* state, bool silent)
+    {
+      std::string cfg = state->rtcore + ",isa="+stringOfISA(isa);
+      RTCDevice device = rtcNewDevice(cfg.c_str());
+      errorHandler(nullptr,rtcGetDeviceError(device));
+      RTCScene child = rectangle(device,nullptr);
+
+      bool passed = true;
+      for (float angle : {0.1f, 1.5f}) {
+        for (int sign : {1,-1}) {
+
+          /* scene with two sibling instances rotating by angle at two time
+           * steps, the second instance is translated 20 units away */
+          RTCScene scene = rtcNewScene(device);
+          RTCGeometry instance = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_INSTANCE);
+          rtcSetGeometryInstancedScene(instance, child);
+          rtcSetGeometryTimeStepCount(instance, 2);
+          RTCGeometry instance2 = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_INSTANCE);
+          rtcSetGeometryInstancedScene(instance2, child);
+          rtcSetGeometryTimeStepCount(instance2, 2);
+          for (int step = 0; step < 2; ++step) {
+            RTCQuaternionDecomposition qd;
+            rtcInitQuaternionDecomposition(&qd);
+            const float factor = step ? float(sign) : 1.f;
+            rtcQuaternionDecompositionSetQuaternion(&qd, factor*std::cos(0.5f*angle*step), 0.f, 0.f, factor*std::sin(0.5f*angle*step));
+            rtcSetGeometryTransformQuaternion(instance, step, &qd);
+            rtcQuaternionDecompositionSetTranslation(&qd, 20.f, 0.f, 0.f);
+            rtcSetGeometryTransformQuaternion(instance2, step, &qd);
+          }
+          rtcCommitGeometry(instance);
+          rtcAttachGeometry(scene,instance);
+          rtcCommitGeometry(instance2);
+          rtcAttachGeometry(scene,instance2);
+          rtcReleaseGeometry(instance);
+          rtcReleaseGeometry(instance2);
+          rtcCommitScene(scene);
+          AssertNoError(device);
+
+          RTCLinearBounds bound;
+          rtcGetSceneLinearBounds(scene,&bound);
+          AssertNoError(device);
+
+          for (float time : {0.05f, 0.3f, 0.5f, 0.75f, 0.95f})
+          {
+            float m[12];
+            rtcGetGeometryTransform(instance, time, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, m);
+            AssertNoError(device);
+
+            /* transformed geometry points have to stay inside the linearly
+             * interpolated scene bounds */
+            for (int i = 0; i < 4; ++i) {
+              const float x = (i&1) ? 4.f : 2.f, y = (i&2) ? 0.5f : -0.5f;
+              const float wx = m[0]*x + m[3]*y + m[9];
+              const float wy = m[1]*x + m[4]*y + m[10];
+              const float lx = (1.f-time)*bound.bounds0.lower_x + time*bound.bounds1.lower_x;
+              const float ux = (1.f-time)*bound.bounds0.upper_x + time*bound.bounds1.upper_x;
+              const float ly = (1.f-time)*bound.bounds0.lower_y + time*bound.bounds1.lower_y;
+              const float uy = (1.f-time)*bound.bounds0.upper_y + time*bound.bounds1.upper_y;
+              if (wx < lx-3e-4f || wx > ux+3e-4f || wy < ly-3e-4f || wy > uy+3e-4f) {
+                printf("point outside of scene linear bounds: angle=%g sign=%d time=%g point=(%.9g, %.9g)\n",angle,sign,time,wx,wy);
+                passed = false;
+              }
+            }
+
+            /* rays through the transformed rectangle have to hit the moving scene */
+            RTCScene reference = rectangle(device,m);
+            for (int ix = 0; ix < 2; ++ix) {
+              for (int iy = 0; iy < 2; ++iy) {
+                for (float inset : {0.0001f, 0.01f}) {
+                  const float x = ix ? 4.f-inset : 2.f+inset;
+                  const float y = iy ? 0.5f-inset : -0.5f+inset;
+                  const float wx = m[0]*x + m[3]*y + m[9];
+                  const float wy = m[1]*x + m[4]*y + m[10];
+                  const bool expected = intersect(reference,time,wx,wy);
+                  const bool hit = intersect(scene,time,wx,wy);
+                  if (expected && !hit) {
+                    printf("missed ray: angle=%g sign=%d time=%g origin=(%.9g, %.9g, 1)\n",angle,sign,time,wx,wy);
+                    passed = false;
+                  }
+                }
+              }
+            }
+            rtcReleaseScene(reference);
+          }
+          AssertNoError(device);
+          rtcReleaseScene(scene);
+        }
+      }
+
+      rtcReleaseScene(child);
+      rtcReleaseDevice(device);
+      return passed ? VerifyApplication::PASSED : VerifyApplication::FAILED;
+    }
+  };
+
   struct InstanceArrayTestFormats : public VerifyApplication::IntersectTest
   {
     SceneFlags sflags;
@@ -6724,6 +6858,7 @@ namespace embree
             for (auto ivariant : intersectVariants)
               if (has_variant(imode,ivariant)) 
                 groups.top()->add(new InstancingTest("instancing."+to_string(sflags,imode,ivariant),isa,sflags,RTC_BUILD_QUALITY_MEDIUM,true,imode,ivariant));
+        groups.top()->add(new InstanceQuaternionMotionBoundsTest("quaternion_motion_bounds",isa));
       groups.pop();
 
   #if defined(EMBREE_GEOMETRY_INSTANCE_ARRAY)
