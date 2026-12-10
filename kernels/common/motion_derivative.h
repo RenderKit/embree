@@ -25,22 +25,33 @@ struct MotionDerivativeCoefficients
   MotionDerivativeCoefficients(AffineSpace3ff const& xfm0, AffineSpace3ff const& xfm1)
   {
     // cosTheta of the two quaternions
-    const float cosTheta = min(1.f, max(-1.f,
-                           xfm0.l.vx.w * xfm1.l.vx.w
-                         + xfm0.l.vy.w * xfm1.l.vy.w
-                         + xfm0.l.vz.w * xfm1.l.vz.w
-                         + xfm0.p.w * xfm1.p.w));
+    float cosTheta = min(1.f, max(-1.f,
+                         xfm0.l.vx.w * xfm1.l.vx.w
+                       + xfm0.l.vy.w * xfm1.l.vy.w
+                       + xfm0.l.vz.w * xfm1.l.vz.w
+                       + xfm0.p.w * xfm1.p.w));
 
-    theta = std::acos(cosTheta);
-    Vec4f qperp(xfm1.p.w, xfm1.l.vx.w, xfm1.l.vy.w, xfm1.l.vz.w);
-    if (cosTheta < 0.995f) {
-      // compute perpendicular quaternion
-      qperp.x = xfm1.p.w    - cosTheta * xfm0.p.w;
-      qperp.y = xfm1.l.vx.w - cosTheta * xfm0.l.vx.w;
-      qperp.z = xfm1.l.vy.w - cosTheta * xfm0.l.vy.w;
-      qperp.w = xfm1.l.vz.w - cosTheta * xfm0.l.vz.w;
-      qperp = normalize(qperp);
+    // handle the quaternion double cover exactly like slerp() does: for
+    // dot(q0,q1) < 0 the slerp interpolates towards -q1 instead of q1,
+    // which rotates by acos(-cosTheta) instead of acos(cosTheta)
+    Vec4f q1(xfm1.p.w, xfm1.l.vx.w, xfm1.l.vy.w, xfm1.l.vz.w);
+    if (cosTheta < 0.f) {
+      q1 = -q1;
+      cosTheta = -cosTheta;
     }
+    theta = std::acos(cosTheta);
+
+    // compute perpendicular quaternion qperp = normalize(q1 - cosTheta*q0)
+    // as used by the slerp interpolation. For (nearly) parallel quaternions
+    // the rotation between the two time steps is degenerate, and the
+    // derivative of the rotational motion vanishes.
+    Vec4f qperp(zero);
+    const float sinTheta = sqrt(max(0.f, 1.f - cosTheta*cosTheta));
+    if (sinTheta > 1e-6f)
+      qperp = normalize(Vec4f(q1.x - cosTheta * xfm0.p.w,
+                              q1.y - cosTheta * xfm0.l.vx.w,
+                              q1.z - cosTheta * xfm0.l.vy.w,
+                              q1.w - cosTheta * xfm0.l.vz.w));
     const float p[33] = {
       theta,
       xfm0.l.vx.y, xfm0.l.vx.z, xfm0.l.vy.z, // translation component of xfm0
