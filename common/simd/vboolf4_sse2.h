@@ -32,7 +32,7 @@ namespace embree
     // member, which is what x86 and non-MSVC ARM64 builds have always used
     // (see simd_wrapper_types.h); wrapping it unconditionally previously
     // caused miscompiles/segfaults with some optimizing compilers (e.g. ICX).
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     union { __m128_wrapper v; int i[4]; };     // data
 #else
     union { __m128 v; int i[4]; };             // data
@@ -47,7 +47,7 @@ namespace embree
     __forceinline vboolf4& operator =(const vboolf4& other) { v = other.v; return *this; }
 
     __forceinline vboolf(__m128 input) : v(input) {}
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     __forceinline operator const __m128&() const { return v.data; }
     #if !defined(__EMSCRIPTEN__)
     __forceinline const __m128i m128i() const { return _mm_castps_si128(v.data); }
@@ -142,7 +142,7 @@ namespace embree
 #if defined(EMBREE_ARM64)
   template<int i0, int i1, int i2, int i3>
   __forceinline vboolf4 shuffle(const vboolf4& v) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     return vreinterpretq_f32_u8(vqtbl1q_u8( vreinterpretq_u8_s32((int32x4_t)v.v), _MN_SHUFFLE(i0, i1, i2, i3)));
 #else
     // Avoids C4576 (no mixing C+CPP syntax), and C4002 (comma inside macro invocation)
@@ -153,7 +153,7 @@ namespace embree
 
   template<int i0, int i1, int i2, int i3>
   __forceinline vboolf4 shuffle(const vboolf4& a, const vboolf4& b) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     return vreinterpretq_f32_u8(vqtbl2q_u8( (uint8x16x2_t){(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
 #else
     // Avoids C4576 (no mixing C+CPP syntax), and C4002 (comma inside macro invocation)
