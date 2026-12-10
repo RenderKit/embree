@@ -12,6 +12,8 @@
 #include "../../kernels/common/context.h"
 #include "../../kernels/common/geometry.h"
 #include "../../kernels/common/scene.h"
+#include "../../include/embree4/rtcore_builder.h"
+#include <limits>
 #include <regex>
 #include <stack>
 
@@ -698,6 +700,131 @@ namespace embree
     }
   };
 
+  struct MortonBuilderBranchingFactorTest : public VerifyApplication::Test
+  {
+    static constexpr unsigned int max_branching_factor = 8;
+
+    struct Node
+    {
+      Node()
+      {
+        for (unsigned int i = 0; i < max_branching_factor; ++i)
+          children[i] = nullptr;
+      }
+
+      Node* children[max_branching_factor];
+    };
+
+    MortonBuilderBranchingFactorTest()
+      : VerifyApplication::Test("morton_builder_oversized_branching_factor",0,VerifyApplication::TEST_SHOULD_PASS) {}
+
+    static bool buildProgress(void* /*userPtr*/, double /*f*/)
+    {
+      return true;
+    }
+
+    static void* createNode(RTCThreadLocalAllocator alloc, unsigned int childCount, void* /*userPtr*/)
+    {
+      if (childCount > max_branching_factor)
+        return nullptr;
+
+      Node* node = (Node*)rtcThreadLocalAlloc(alloc,sizeof(Node),16);
+      new (node) Node();
+      return node;
+    }
+
+    static void setNodeChildren(void* nodePtr, void** children, unsigned int childCount, void* /*userPtr*/)
+    {
+      if (childCount > max_branching_factor)
+        return;
+
+      Node* node = (Node*)nodePtr;
+      for (unsigned int i = 0; i < childCount; ++i)
+        node->children[i] = (Node*)children[i];
+    }
+
+    static void setNodeBounds(void* /*nodePtr*/, const RTCBounds** /*bounds*/, unsigned int /*childCount*/, void* /*userPtr*/) {}
+
+    static void* createLeaf(RTCThreadLocalAllocator alloc,
+                            const RTCBuildPrimitive* /*prims*/,
+                            size_t /*primCount*/,
+                            void* /*userPtr*/)
+    {
+      Node* node = (Node*)rtcThreadLocalAlloc(alloc,sizeof(Node),16);
+      new (node) Node();
+      return node;
+    }
+
+    static avector<RTCBuildPrimitive> makeGridPrimitives(size_t primitiveCount)
+    {
+      avector<RTCBuildPrimitive> prims(primitiveCount);
+      for (size_t i = 0; i < primitiveCount; ++i)
+      {
+        const float x = float(i % 32);
+        const float y = float((i / 32) % 32);
+
+        RTCBuildPrimitive& p = prims[i];
+        p = {};
+        p.lower_x = x * 2.0f;
+        p.lower_y = y * 2.0f;
+        p.lower_z = 0.0f;
+        p.upper_x = p.lower_x + 0.5f;
+        p.upper_y = p.lower_y + 0.5f;
+        p.upper_z = 0.5f;
+        p.geomID = 0;
+        p.primID = (unsigned int)i;
+      }
+      return prims;
+    }
+
+    static bool rejectsOversizedBranchingFactor(RTCDevice device, unsigned int maxBranchingFactor)
+    {
+      RTCBVH bvh = rtcNewBVH(device);
+      if (!bvh)
+        return false;
+
+      avector<RTCBuildPrimitive> prims = makeGridPrimitives(1024);
+
+      RTCBuildArguments args = rtcDefaultBuildArguments();
+      args.byteSize = sizeof(args);
+      args.buildQuality = RTC_BUILD_QUALITY_LOW;
+      args.maxBranchingFactor = maxBranchingFactor;
+      args.maxDepth = 1024;
+      args.minLeafSize = 1;
+      args.maxLeafSize = 1;
+      args.bvh = bvh;
+      args.primitives = prims.data();
+      args.primitiveCount = prims.size();
+      args.primitiveArrayCapacity = prims.size();
+      args.createNode = createNode;
+      args.setNodeChildren = setNodeChildren;
+      args.setNodeBounds = setNodeBounds;
+      args.createLeaf = createLeaf;
+      args.buildProgress = buildProgress;
+
+      rtcGetDeviceError(device);
+      void* root = rtcBuildBVH(&args);
+      const RTCError error = rtcGetDeviceError(device);
+
+      rtcReleaseBVH(bvh);
+      return root == nullptr && error == RTC_ERROR_INVALID_ARGUMENT;
+    }
+
+    VerifyApplication::TestReturnValue run(VerifyApplication* state, bool /*silent*/)
+    {
+      RTCDeviceRef device = rtcNewDevice(state->rtcore.c_str());
+      AssertNoError(device);
+
+      if (!rejectsOversizedBranchingFactor(device,64))
+        return VerifyApplication::FAILED;
+
+      if (!rejectsOversizedBranchingFactor(device,std::numeric_limits<unsigned int>::max()))
+        return VerifyApplication::FAILED;
+
+      return VerifyApplication::PASSED;
+    }
+  };
+
   struct EmbreeInternalTest : public VerifyApplication::Test
   {
     EmbreeInternalTest (std::string name, size_t testID)
@@ -1044,6 +1171,75 @@ namespace embree
     BBox<Vec2<double>> bbv2d;
     BBox<Vec3<double>> bbv3d;
     BBox<Vec4<double>> bbv4d;
+  };
+
+  struct SubdivZeroValenceTest : public VerifyApplication::Test
+  {
+    SubdivZeroValenceTest(std::string name, int64_t isa)
+      : VerifyApplication::Test(std::move(name),isa,VerifyApplication::TEST_SHOULD_PASS)
+    {}
+
+    VerifyApplication::TestReturnValue run(VerifyApplication* state, bool silent)
+    {
+      std::string cfg = state->rtcore + ",isa="+stringOfISA(isa);
+      RTCDeviceRef device = rtcNewDevice(cfg.c_str());
+      errorHandler(nullptr,rtcGetDeviceError(device));
+
+      auto createGeometry = [&](bool zeroValenceFace)
+      {
+        RTCGeometry geometry = rtcNewGeometry(device,RTC_GEOMETRY_TYPE_SUBDIVISION);
+        float* vertices = static_cast<float*>(rtcSetNewGeometryBuffer(
+            geometry,RTC_BUFFER_TYPE_VERTEX,0,RTC_FORMAT_FLOAT3,3*sizeof(float),4));
+        unsigned int* faces = static_cast<unsigned int*>(rtcSetNewGeometryBuffer(
+            geometry,RTC_BUFFER_TYPE_FACE,0,RTC_FORMAT_UINT,sizeof(unsigned int),
+            zeroValenceFace ? 2 : 1));
+        unsigned int* indices = static_cast<unsigned int*>(rtcSetNewGeometryBuffer(
+            geometry,RTC_BUFFER_TYPE_INDEX,0,RTC_FORMAT_UINT,sizeof(unsigned int),4));
+        if (!vertices || !faces || !indices)
+          throw std::runtime_error("failed to allocate subdivision geometry buffers");
+
+        vertices[0] = 0.0f;
+        vertices[1] = 0.0f;
+        vertices[2] = 0.0f;
+        vertices[3] = 1.0f;
+        vertices[4] = 0.0f;
+        vertices[5] = 0.0f;
+        vertices[6] = 1.0f;
+        vertices[7] = 1.0f;
+        vertices[8] = 0.0f;
+        vertices[9] = 0.0f;
+        vertices[10] = 1.0f;
+        vertices[11] = 0.0f;
+        faces[0] = 4;
+        if (zeroValenceFace) faces[1] = 0;
+        indices[0] = 0;
+        indices[1] = 1;
+        indices[2] = 2;
+        indices[3] = 3;
+        AssertNoError(device);
+        return geometry;
+      };
+
+      RTCScene scene = rtcNewScene(device);
+      RTCGeometry geometry = createGeometry(false);
+      rtcCommitGeometry(geometry);
+      AssertNoError(device);
+      rtcAttachGeometry(scene,geometry);
+      AssertNoError(device);
+      rtcReleaseGeometry(geometry);
+      rtcCommitScene(scene);
+      AssertNoError(device);
+      rtcReleaseScene(scene);
+
+      scene = rtcNewScene(device);
+      geometry = createGeometry(true);
+      rtcCommitGeometry(geometry);
+      AssertNoError(device);
+      rtcReleaseGeometry(geometry);
+      rtcReleaseScene(scene);
+
+      return VerifyApplication::PASSED;
+    }
   };
 
   /////////////////////////////////////////////////////////////////////////////////
@@ -6301,6 +6497,7 @@ namespace embree
     };
 
     groups.top()->add(new DeviceCreationTest("create_device"));
+    groups.top()->add(new MortonBuilderBranchingFactorTest());
     
     /* add Embree internal tests */
     for (size_t i=2000000; i<3000000; i++) {
@@ -6316,6 +6513,7 @@ namespace embree
       
       groups.top()->add(new MultipleDevicesTest("multiple_devices",isa));
       groups.top()->add(new TypesTest("types_test",isa));
+      groups.top()->add(new SubdivZeroValenceTest("subdiv_zero_valence",isa));
 
       push(new TestGroup("get_bounds",true,true));
       for (auto gtype : gtypes_all)
@@ -7068,8 +7266,11 @@ namespace embree
   }
 
   template<typename Closure>
-  void VerifyApplication::plot(std::vector<Ref<Benchmark>> benchmarks, const FileName& outFileName, const std::string& xlabel, size_t startN, size_t endN, float f, size_t dn, const Closure& test)
+  void VerifyApplication::plot(const std::vector<Ref<Benchmark>>& benchmarks, const FileName& outFileName, const std::string& xlabel, size_t startN, size_t endN, float f, size_t dn, const Closure& test)
   {
+    if (f <= 0.0f) throw std::invalid_argument("plot scale must be > 0");
+    if (dn == 0) throw std::invalid_argument("plot step must be > 0");
+
     std::fstream plot;
     plot.open(outFileName, std::fstream::out | std::fstream::trunc);
     plot << "set key inside right top vertical Right noreverse enhanced autotitles box linetype -1 linewidth 1.000" << std::endl;
@@ -7091,17 +7292,21 @@ namespace embree
     plot << std::endl;
     plot.close();
     
-    for (auto benchmark : benchmarks) 
+    for (const auto& benchmark : benchmarks)
     {
       std::fstream data;
       data.open(outFileName.name()+"."+benchmark->name+".txt", std::fstream::out | std::fstream::trunc);
       std::cout << benchmark->name << std::endl;
-      for (size_t i=startN; i<=endN; i=size_t(i*f)+dn) 
+      for (size_t i=startN; i<=endN; )
       {
         size_t N = i;
         Statistics stat = test(benchmark,N);
         data << " " << N << " " << stat.getAvg() << std::endl;
         std::cout<< " " << N << " " << stat.getAvg() << std::endl;
+
+        const size_t next = size_t(double(i) * double(f)) + dn;
+        if (next <= i) break;
+        i = next;
       }
       data.close();
     }
