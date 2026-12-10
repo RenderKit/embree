@@ -63,7 +63,7 @@ else:
   print("unknown platform: "+ sys.platform);
   sys.exit(1)
 
-NAS = os.environ["STORAGE_PATH"] + "/packages/apps"
+NAS = os.environ.get("STORAGE_PATH", "") + "/packages/apps"
 if "klocwork:ON" in sys.argv:
   NAS = "/NAS/packages/apps"
 
@@ -440,7 +440,7 @@ def run(mode):
   sde_cmd = ""
   if mode == "test" and "sde" in g_config:
     if OS == "linux":
-      sde_cmd = os.path.sep.join([NAS, 'sde', 'lin', 'sde64'])
+      sde_cmd = os.path.join(os.environ.get("CI_TOOLS_SDE", "/opt/intel/sde"), 'sde64')
     elif OS == "macosx":
       sde_cmd = os.path.sep.join([NAS, 'sde', 'mac', 'sde64'])
     elif OS == "windows":
