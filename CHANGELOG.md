@@ -11,7 +11,6 @@ Version History
 -  Validated buffer types and slots in `rtcInterpolate` and `rtcInterpolateN`, reporting invalid arguments instead of accessing invalid buffers.
 -  Fixed out-of-bounds writes in point queries with deeply nested instances and in subdivision meshes with empty faces or high-valence vertices.
 -  Fixed SYCL instance ID corruption when using multiple instance levels.
--  Clamped oversized Morton branching factors to supported limits.
 
 ### Embree 4.4.1
 
@@ -27,6 +26,7 @@ Version History
 -  Updated TinyEXR dependency to fix resource leaks.
 -  Reduced memory copies and improved move semantics usage.
 -  Bumped CMake minimum required version to 3.10.
+-  Updated `RTCBoundsFunctionArguments` struct to include `boundsUserPtr` field for consistency across all APIs and documentation.
 
 ### Embree 4.4.0
 
