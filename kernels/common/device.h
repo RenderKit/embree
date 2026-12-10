@@ -187,6 +187,7 @@ namespace embree
 
     /* set SYCL device */
     void setSYCLDevice(const sycl::device sycl_device);
+    bool getRayQuerySupported() const { return gpu_rayQuerySupported; }
 
     /*! returns true if device is of type DeviceGPU */
     virtual bool is_gpu() const override { return true; }
@@ -209,6 +210,7 @@ namespace embree
         
     unsigned int gpu_maxWorkGroupSize;
     unsigned int gpu_maxComputeUnits;
+    bool gpu_rayQuerySupported = false;
     bool hasRelaxedAllocationLimits = false;
  
   public:
