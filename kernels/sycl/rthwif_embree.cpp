@@ -368,9 +368,12 @@ __forceinline bool intersect_primitive(intel_ray_query_t& query, Ray& ray, Scene
 #endif
 
 #if defined(EMBREE_GEOMETRY_INSTANCE) || defined(EMBREE_GEOMETRY_INSTANCE_ARRAY)
-  if ((feature_mask & RTC_FEATURE_FLAG_INSTANCE) && (geom->getTypeMask() & Geometry::MTY_INSTANCE) ||
-      (feature_mask & RTC_FEATURE_FLAG_INSTANCE_ARRAY) && (geom->getTypeMask() & Geometry::MTY_INSTANCE_ARRAY)) {
-    return intersect_instance(query,ray,(Instance*)geom, scenes, context, geomID, primID, geom->getTypeMask() & Geometry::MTY_INSTANCE_ARRAY, feature_mask);
+  /* Both checks include the feature mask so they fold at compile time. If instance_array were taken
+     from the type mask alone, the instance array code would stay live in every traversal copy. */
+  const bool is_instance       = (feature_mask & RTC_FEATURE_FLAG_INSTANCE)       && (geom->getTypeMask() & Geometry::MTY_INSTANCE);
+  const bool is_instance_array = (feature_mask & RTC_FEATURE_FLAG_INSTANCE_ARRAY) && (geom->getTypeMask() & Geometry::MTY_INSTANCE_ARRAY);
+  if (is_instance || is_instance_array) {
+    return intersect_instance(query,ray,(Instance*)geom, scenes, context, geomID, primID, is_instance_array, feature_mask);
   }
 #endif
 
