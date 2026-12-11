@@ -1,0 +1,70 @@
+<?xml version="1.0"?>
+<scene>
+	<!-- reproduces the Embree quaternion instance bounds bug for quaternion
+	     double cover: dot(q0,q1) < 0 (rotation swing of 3.0 rad via the raw
+	     representation -0.73168887 - 0.68163876k). slerp() flips q1 and takes
+	     the short path (identity -> rot(z, 1.5)), while the pre-fix
+	     MotionDerivativeCoefficients constructor did not flip, so the
+	     interpolated instance bounds underestimate the swept volume, culling
+	     rays through the tip region of the rotating quad at mid-frame.
+	     Camera is zoomed onto the tip arc of the quad at time 0.5. -->
+	<PerspectiveCamera name="mainCamera" from="28.9 26.95 12.0" to="28.9 26.95 0" up="0 1 0" fov="70"/>
+
+  <assign type="scene">
+		<QuadMesh id="quad">
+			<material>
+				<code>"OBJ"</code>
+				<parameters>
+					<float name="d">1.000000</float>
+					<float3 name="Kd">0.5 0.25 0.1</float3>
+					<float3 name="Ks">0.000000 0.000000 0.000000</float3>
+					<float name="Ns">1.000000</float>
+				</parameters>
+			</material>
+			<positions>
+				20 -5  0
+				40 -5  0
+				40  5  0
+				20  5  0
+			</positions>
+			<indices>
+				0 1 2 3
+			</indices>
+		</QuadMesh>
+  </assign>
+
+  <!-- identity -> q1 = -rot(z, 0.75): dot(q0,q1) = -0.73168887 < 0, the
+       represented rotation is rot(z, 1.5) reached the short way -->
+  <TransformAnimation id="0">
+    <Quaternion>
+       1  0  0  0
+       0  1  0  0
+       0  0  1  0
+       0  0  0  1
+    </Quaternion>
+    <Quaternion>
+       1  0  0  0
+       0  1  0  0
+       0  0  1  0
+       0  0  -0.68163876  -0.73168887
+    </Quaternion>
+    <ref id="quad"/>
+  </TransformAnimation>
+  <!-- second instance far away, same motion, so the top-level BVH node
+       contains two instances whose bounds get interpolated -->
+  <TransformAnimation id="1">
+    <Quaternion>
+       1  0  0  200
+       0  1  0  0
+       0  0  1  0
+       0  0  0  1
+    </Quaternion>
+    <Quaternion>
+       1  0  0  0
+       200  1  0  0
+       0  0  1  0
+       0  0  -0.68163876  -0.73168887
+    </Quaternion>
+    <ref id="quad"/>
+  </TransformAnimation>
+</scene>
