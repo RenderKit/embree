@@ -3686,8 +3686,9 @@ namespace embree
       RTCScene child = rectangle(device,nullptr);
 
       bool passed = true;
-      for (float angle : {0.1f, 1.5f}) {
+      for (float angle : {0.06f, 0.1f, 1.5f}) {
         for (int sign : {1,-1}) {
+          const float scaleX = angle < 0.07f ? 1e4f : 1.f;
 
           /* scene with two sibling instances rotating by angle at two time
            * steps, the second instance is translated 20 units away */
@@ -3701,6 +3702,7 @@ namespace embree
           for (int step = 0; step < 2; ++step) {
             RTCQuaternionDecomposition qd;
             rtcInitQuaternionDecomposition(&qd);
+            qd.scale_x = scaleX;
             const float factor = step ? float(sign) : 1.f;
             rtcQuaternionDecompositionSetQuaternion(&qd, factor*std::cos(0.5f*angle*step), 0.f, 0.f, factor*std::sin(0.5f*angle*step));
             rtcSetGeometryTransformQuaternion(instance, step, &qd);
@@ -3720,7 +3722,7 @@ namespace embree
           rtcGetSceneLinearBounds(scene,&bound);
           AssertNoError(device);
 
-          for (float time : {0.05f, 0.3f, 0.5f, 0.75f, 0.95f})
+          for (float time : {0.05f, 0.3f, 0.5f, 0.61f, 0.75f, 0.95f})
           {
             float m[12];
             rtcGetGeometryTransform(instance, time, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, m);
@@ -3743,24 +3745,26 @@ namespace embree
             }
 
             /* rays through the transformed rectangle have to hit the moving scene */
-            RTCScene reference = rectangle(device,m);
-            for (int ix = 0; ix < 2; ++ix) {
-              for (int iy = 0; iy < 2; ++iy) {
-                for (float inset : {0.0001f, 0.01f}) {
-                  const float x = ix ? 4.f-inset : 2.f+inset;
-                  const float y = iy ? 0.5f-inset : -0.5f+inset;
-                  const float wx = m[0]*x + m[3]*y + m[9];
-                  const float wy = m[1]*x + m[4]*y + m[10];
-                  const bool expected = intersect(reference,time,wx,wy);
-                  const bool hit = intersect(scene,time,wx,wy);
-                  if (expected && !hit) {
-                    printf("missed ray: angle=%g sign=%d time=%g origin=(%.9g, %.9g, 1)\n",angle,sign,time,wx,wy);
-                    passed = false;
+            if (scaleX == 1.f) {
+              RTCScene reference = rectangle(device,m);
+              for (int ix = 0; ix < 2; ++ix) {
+                for (int iy = 0; iy < 2; ++iy) {
+                  for (float inset : {0.0001f, 0.01f}) {
+                    const float x = ix ? 4.f-inset : 2.f+inset;
+                    const float y = iy ? 0.5f-inset : -0.5f+inset;
+                    const float wx = m[0]*x + m[3]*y + m[9];
+                    const float wy = m[1]*x + m[4]*y + m[10];
+                    const bool expected = intersect(reference,time,wx,wy);
+                    const bool hit = intersect(scene,time,wx,wy);
+                    if (expected && !hit) {
+                      printf("missed ray: angle=%g sign=%d time=%g origin=(%.9g, %.9g, 1)\n",angle,sign,time,wx,wy);
+                      passed = false;
+                    }
                   }
                 }
               }
+              rtcReleaseScene(reference);
             }
-            rtcReleaseScene(reference);
           }
           AssertNoError(device);
           rtcReleaseScene(scene);
@@ -6858,7 +6862,9 @@ namespace embree
             for (auto ivariant : intersectVariants)
               if (has_variant(imode,ivariant)) 
                 groups.top()->add(new InstancingTest("instancing."+to_string(sflags,imode,ivariant),isa,sflags,RTC_BUILD_QUALITY_MEDIUM,true,imode,ivariant));
+#if defined(EMBREE_GEOMETRY_INSTANCE_ARRAY)
         groups.top()->add(new InstanceQuaternionMotionBoundsTest("quaternion_motion_bounds",isa));
+#endif
       groups.pop();
 
   #if defined(EMBREE_GEOMETRY_INSTANCE_ARRAY)

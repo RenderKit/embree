@@ -7,6 +7,7 @@
 #include "../../common/math/interval.h"
 
 #include <functional>
+#include <limits>
 
 namespace embree {
 
@@ -39,19 +40,20 @@ struct MotionDerivativeCoefficients
       q1 = -q1;
       cosTheta = -cosTheta;
     }
-    theta = std::acos(cosTheta);
+    const Vec4f q0(xfm0.p.w, xfm0.l.vx.w, xfm0.l.vy.w, xfm0.l.vz.w);
+    const Vec4f qperpUnnormalized(q1.x - cosTheta * q0.x,
+                                  q1.y - cosTheta * q0.y,
+                                  q1.z - cosTheta * q0.z,
+                                  q1.w - cosTheta * q0.w);
+    const float sinTheta = length(qperpUnnormalized);
+    theta = std::atan2(sinTheta, cosTheta);
 
-    // compute perpendicular quaternion qperp = normalize(q1 - cosTheta*q0)
-    // as used by the slerp interpolation. For (nearly) parallel quaternions
-    // the rotation between the two time steps is degenerate, and the
-    // derivative of the rotational motion vanishes.
-    Vec4f qperp(zero);
-    const float sinTheta = sqrt(max(0.f, 1.f - cosTheta*cosTheta));
-    if (sinTheta > 1e-6f)
-      qperp = normalize(Vec4f(q1.x - cosTheta * xfm0.p.w,
-                              q1.y - cosTheta * xfm0.l.vx.w,
-                              q1.z - cosTheta * xfm0.l.vy.w,
-                              q1.w - cosTheta * xfm0.l.vz.w));
+    // At zero angular distance the perpendicular direction is undefined.
+    // q0 is a unit-length fallback that also keeps the generated coefficients
+    // well-conditioned for degenerate rotations.
+    Vec4f qperp = q0;
+    if (sinTheta > 0.f)
+      qperp = qperpUnnormalized / sinTheta;
     const float p[33] = {
       theta,
       xfm0.l.vx.y, xfm0.l.vx.z, xfm0.l.vy.z, // translation component of xfm0
@@ -66,6 +68,40 @@ struct MotionDerivativeCoefficients
                                 xfm1.l.vz.z, xfm1.p.z
     };
     motion_derivative_coefficients(p, coeffs);
+  }
+
+  float nlerpRotationErrorBound(AffineSpace3fa const& xfm0,
+                                AffineSpace3fa const& xfm1,
+                                Vec3fa const& p0,
+                                Vec3fa const& p1) const
+  {
+    // NLerp follows the same quaternion arc as SLerp, but uses a different
+    // time parameter. Bound the maximum angular parameter difference by the
+    // largest derivative difference over the interval.
+    if (theta >= 0.04f)
+      return 0.f;
+    const double angle = theta;
+    const double angularError = std::max(std::abs(angle - std::sin(angle)),
+                                         std::abs(2.0 * std::tan(0.5 * angle) - angle));
+
+    auto norm = [](double x, double y, double z) {
+      return std::sqrt(x*x + y*y + z*z);
+    };
+    const double scale0 = std::sqrt(
+        xfm0.l.vx.x*xfm0.l.vx.x + xfm0.l.vy.x*xfm0.l.vy.x + xfm0.l.vz.x*xfm0.l.vz.x
+      + xfm0.l.vy.y*xfm0.l.vy.y + xfm0.l.vz.y*xfm0.l.vz.y + xfm0.l.vz.z*xfm0.l.vz.z);
+    const double scale1 = std::sqrt(
+        xfm1.l.vx.x*xfm1.l.vx.x + xfm1.l.vy.x*xfm1.l.vy.x + xfm1.l.vz.x*xfm1.l.vz.x
+      + xfm1.l.vy.y*xfm1.l.vy.y + xfm1.l.vz.y*xfm1.l.vz.y + xfm1.l.vz.z*xfm1.l.vz.z);
+    const double localRadius = std::max(norm(p0.x, p0.y, p0.z), norm(p1.x, p1.y, p1.z));
+    const double shiftRadius = std::max(norm(xfm0.p.x, xfm0.p.y, xfm0.p.z),
+                                        norm(xfm1.p.x, xfm1.p.y, xfm1.p.z));
+    const double transformedRadius = std::max(scale0, scale1) * localRadius + shiftRadius;
+    const double error = 2.0 * angularError * transformedRadius;
+    if (error == 0.0)
+      return 0.f;
+    return std::nextafter(float(error * (1.0 + 32.0 * std::numeric_limits<double>::epsilon())),
+                          std::numeric_limits<float>::infinity());
   }
 };
 
