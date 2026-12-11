@@ -225,6 +225,31 @@ namespace embree
         }
       }
 
+      // The exact quaternion dot product is zero, but summing its components
+      // in a different order can change its sign in float. Bounds must follow
+      // the same half-turn path as traversal.
+      {
+        AffineSpace3ff M0(one), M1(one);
+        M0.p.w = 0.5f;
+        M0.l.vx.w = 0.5f; M0.l.vy.w = 0.5f; M0.l.vz.w = 0.5f;
+        M1.p.w = 0.1f;
+        M1.l.vx.w = 0.7f; M1.l.vy.w = -0.1f; M1.l.vz.w = -0.7f;
+
+        const MotionDerivativeCoefficients mdc(M0, M1);
+        const Vec3fa point(2.f, 3.f, -1.f);
+        for (int dim = 0; dim < 3; ++dim) {
+          const MotionDerivative md(mdc, dim, point, point);
+          const MotionDerivative::EvalMotionDerivative<float> eval(md, 0.f);
+          for (float t : {0.2f, 0.4f, 0.6f, 0.8f}) {
+            const float dt = 1e-3f;
+            const float actual =
+              (xfmPoint(slerp(M0, M1, t + dt), point)[dim]
+             - xfmPoint(slerp(M0, M1, t - dt), point)[dim]) / (2.f * dt);
+            if (abs(eval(t) - actual) > 1e-2f)
+              return false;
+          }
+        }
+      }
 
       return passed;
     }

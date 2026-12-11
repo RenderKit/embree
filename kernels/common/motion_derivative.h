@@ -25,33 +25,30 @@ struct MotionDerivativeCoefficients
   // xfm0 and xfm1 are interpret as quaternion decomposition
   MotionDerivativeCoefficients(AffineSpace3ff const& xfm0, AffineSpace3ff const& xfm1)
   {
-    // cosTheta of the two quaternions
-    float cosTheta = min(1.f, max(-1.f,
-                         xfm0.l.vx.w * xfm1.l.vx.w
-                       + xfm0.l.vy.w * xfm1.l.vy.w
-                       + xfm0.l.vz.w * xfm1.l.vz.w
-                       + xfm0.p.w * xfm1.p.w));
+    const Quaternion3f q0(xfm0.p.w, xfm0.l.vx.w, xfm0.l.vy.w, xfm0.l.vz.w);
+    Quaternion3f q1(xfm1.p.w, xfm1.l.vx.w, xfm1.l.vy.w, xfm1.l.vz.w);
+    float cosTheta = min(1.f, max(-1.f, dot(q0, q1)));
 
     // handle the quaternion double cover exactly like slerp() does: for
     // dot(q0,q1) < 0 the slerp interpolates towards -q1 instead of q1,
     // which rotates by acos(-cosTheta) instead of acos(cosTheta)
-    Vec4f q1(xfm1.p.w, xfm1.l.vx.w, xfm1.l.vy.w, xfm1.l.vz.w);
     if (cosTheta < 0.f) {
       q1 = -q1;
       cosTheta = -cosTheta;
     }
-    const Vec4f q0(xfm0.p.w, xfm0.l.vx.w, xfm0.l.vy.w, xfm0.l.vz.w);
-    const Vec4f qperpUnnormalized(q1.x - cosTheta * q0.x,
-                                  q1.y - cosTheta * q0.y,
-                                  q1.z - cosTheta * q0.z,
-                                  q1.w - cosTheta * q0.w);
+    const Vec4f q0v(q0.r, q0.i, q0.j, q0.k);
+    const Vec4f q1v(q1.r, q1.i, q1.j, q1.k);
+    const Vec4f qperpUnnormalized(q1v.x - cosTheta * q0v.x,
+                                  q1v.y - cosTheta * q0v.y,
+                                  q1v.z - cosTheta * q0v.z,
+                                  q1v.w - cosTheta * q0v.w);
     const float sinTheta = length(qperpUnnormalized);
     theta = std::atan2(sinTheta, cosTheta);
 
     // At zero angular distance the perpendicular direction is undefined.
     // q0 is a unit-length fallback that also keeps the generated coefficients
     // well-conditioned for degenerate rotations.
-    Vec4f qperp = q0;
+    Vec4f qperp = q0v;
     if (sinTheta > 0.f)
       qperp = qperpUnnormalized / sinTheta;
     const float p[33] = {
