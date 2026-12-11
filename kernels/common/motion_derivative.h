@@ -7,6 +7,7 @@
 #include "../../common/math/interval.h"
 
 #include <functional>
+#include <limits>
 
 namespace embree {
 
@@ -24,23 +25,32 @@ struct MotionDerivativeCoefficients
   // xfm0 and xfm1 are interpret as quaternion decomposition
   MotionDerivativeCoefficients(AffineSpace3ff const& xfm0, AffineSpace3ff const& xfm1)
   {
-    // cosTheta of the two quaternions
-    const float cosTheta = min(1.f, max(-1.f,
-                           xfm0.l.vx.w * xfm1.l.vx.w
-                         + xfm0.l.vy.w * xfm1.l.vy.w
-                         + xfm0.l.vz.w * xfm1.l.vz.w
-                         + xfm0.p.w * xfm1.p.w));
+    const Quaternion3f q0(xfm0.p.w, xfm0.l.vx.w, xfm0.l.vy.w, xfm0.l.vz.w);
+    Quaternion3f q1(xfm1.p.w, xfm1.l.vx.w, xfm1.l.vy.w, xfm1.l.vz.w);
+    float cosTheta = min(1.f, max(-1.f, dot(q0, q1)));
 
-    theta = std::acos(cosTheta);
-    Vec4f qperp(xfm1.p.w, xfm1.l.vx.w, xfm1.l.vy.w, xfm1.l.vz.w);
-    if (cosTheta < 0.995f) {
-      // compute perpendicular quaternion
-      qperp.x = xfm1.p.w    - cosTheta * xfm0.p.w;
-      qperp.y = xfm1.l.vx.w - cosTheta * xfm0.l.vx.w;
-      qperp.z = xfm1.l.vy.w - cosTheta * xfm0.l.vy.w;
-      qperp.w = xfm1.l.vz.w - cosTheta * xfm0.l.vz.w;
-      qperp = normalize(qperp);
+    // handle the quaternion double cover exactly like slerp() does: for
+    // dot(q0,q1) < 0 the slerp interpolates towards -q1 instead of q1,
+    // which rotates by acos(-cosTheta) instead of acos(cosTheta)
+    if (cosTheta < 0.f) {
+      q1 = -q1;
+      cosTheta = -cosTheta;
     }
+    const Vec4f q0v(q0.r, q0.i, q0.j, q0.k);
+    const Vec4f q1v(q1.r, q1.i, q1.j, q1.k);
+    const Vec4f qperpUnnormalized(q1v.x - cosTheta * q0v.x,
+                                  q1v.y - cosTheta * q0v.y,
+                                  q1v.z - cosTheta * q0v.z,
+                                  q1v.w - cosTheta * q0v.w);
+    const float sinTheta = length(qperpUnnormalized);
+    theta = std::atan2(sinTheta, cosTheta);
+
+    // At zero angular distance the perpendicular direction is undefined.
+    // q0 is a unit-length fallback that also keeps the generated coefficients
+    // well-conditioned for degenerate rotations.
+    Vec4f qperp = q0v;
+    if (sinTheta > 0.f)
+      qperp = qperpUnnormalized / sinTheta;
     const float p[33] = {
       theta,
       xfm0.l.vx.y, xfm0.l.vx.z, xfm0.l.vy.z, // translation component of xfm0
@@ -55,6 +65,40 @@ struct MotionDerivativeCoefficients
                                 xfm1.l.vz.z, xfm1.p.z
     };
     motion_derivative_coefficients(p, coeffs);
+  }
+
+  float nlerpRotationErrorBound(AffineSpace3fa const& xfm0,
+                                AffineSpace3fa const& xfm1,
+                                Vec3fa const& p0,
+                                Vec3fa const& p1) const
+  {
+    // NLerp follows the same quaternion arc as SLerp, but uses a different
+    // time parameter. Bound the maximum angular parameter difference by the
+    // largest derivative difference over the interval.
+    if (theta >= 0.04f)
+      return 0.f;
+    const double angle = theta;
+    const double angularError = std::max(std::abs(angle - std::sin(angle)),
+                                         std::abs(2.0 * std::tan(0.5 * angle) - angle));
+
+    auto norm = [](double x, double y, double z) {
+      return std::sqrt(x*x + y*y + z*z);
+    };
+    const double scale0 = std::sqrt(
+        xfm0.l.vx.x*xfm0.l.vx.x + xfm0.l.vy.x*xfm0.l.vy.x + xfm0.l.vz.x*xfm0.l.vz.x
+      + xfm0.l.vy.y*xfm0.l.vy.y + xfm0.l.vz.y*xfm0.l.vz.y + xfm0.l.vz.z*xfm0.l.vz.z);
+    const double scale1 = std::sqrt(
+        xfm1.l.vx.x*xfm1.l.vx.x + xfm1.l.vy.x*xfm1.l.vy.x + xfm1.l.vz.x*xfm1.l.vz.x
+      + xfm1.l.vy.y*xfm1.l.vy.y + xfm1.l.vz.y*xfm1.l.vz.y + xfm1.l.vz.z*xfm1.l.vz.z);
+    const double localRadius = std::max(norm(p0.x, p0.y, p0.z), norm(p1.x, p1.y, p1.z));
+    const double shiftRadius = std::max(norm(xfm0.p.x, xfm0.p.y, xfm0.p.z),
+                                        norm(xfm1.p.x, xfm1.p.y, xfm1.p.z));
+    const double transformedRadius = std::max(scale0, scale1) * localRadius + shiftRadius;
+    const double error = 2.0 * angularError * transformedRadius;
+    if (error == 0.0)
+      return 0.f;
+    return std::nextafter(float(error * (1.0 + 32.0 * std::numeric_limits<double>::epsilon())),
+                          std::numeric_limits<float>::infinity());
   }
 };
 

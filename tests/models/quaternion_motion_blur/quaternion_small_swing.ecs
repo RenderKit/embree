@@ -1,0 +1,5 @@
+-i quaternion_small_swing.xml
+--time 0.5
+--ambientlight 0.8 0.8 0.8
+--instancing geometry
+--size 1024 1024
