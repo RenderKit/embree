@@ -7,7 +7,6 @@
 
 #include "rthwif_embree.h"
 #include "rthwif_embree_builder.h"
-#include "rthwif_motion_capabilities.h"
 #include "../common/scene.h"
 #include "../common/accelset.h"
 #include "../builders/primrefgen.h"
@@ -657,19 +656,9 @@ namespace embree
       }
     }
 
-    bool hardwareMotion = false;
-    if (hasMovingGeometry) {
-      err = probeHardwareMotion(rtasProp.rtasFormat,
-        [&](const ze_rtas_builder_ext_desc_t* desc, ze_rtas_builder_ext_handle_t* builder) {
-          return ZeWrapper::zeRTASBuilderCreateExt(hDriver, desc, builder);
-        },
-        [&](ze_rtas_builder_ext_handle_t builder) {
-          return ZeWrapper::zeRTASBuilderDestroyExt(builder);
-        }, hardwareMotion);
-      if (err != ZE_RESULT_SUCCESS) {
-        throw_RTCError(RTC_ERROR_UNKNOWN, "motion builder capability probe failed: " + std::to_string(unsigned(err)));
-      }
-    }
+    // Assume RTAS format 3 or later guarantees hardware motion blur.
+    bool hardwareMotion = hasMovingGeometry &&
+      rtasProp.rtasFormat >= static_cast<ze_rtas_format_ext_t>(3);
 
     bool instancedMotionBlur = false;
     auto getType = [&](unsigned int geomID) -> GEOMETRY_TYPE
