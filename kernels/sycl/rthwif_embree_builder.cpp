@@ -11,6 +11,8 @@
 #include "../builders/primrefgen.h"
 #include "../level_zero/ze_wrapper.h"
 
+#include <atomic>
+
 namespace embree
 {
   using namespace embree::isa;
@@ -687,16 +689,22 @@ namespace embree
                                         accelBuffer, accelBufferBytes,
                                         parallelOperation,
                                         &time_range, &bounds, nullptr);
-        if (parallelOperation)
+        if (err == ZE_RESULT_EXT_RTAS_BUILD_DEFERRED)
         {
-          assert(err == ZE_RESULT_EXT_RTAS_BUILD_DEFERRED);
-
           ze_rtas_parallel_operation_ext_properties_t prop = { ZE_STRUCTURE_TYPE_RTAS_PARALLEL_OPERATION_EXT_PROPERTIES };
           err = ZeWrapper::zeRTASParallelOperationGetPropertiesExt(parallelOperation,&prop);
           if (err != ZE_RESULT_SUCCESS)
             throw_RTCError(RTC_ERROR_UNKNOWN, "get max concurrency failed");
           
-          parallel_for(prop.maxConcurrency, [&](uint32_t) { err = ZeWrapper::zeRTASParallelOperationJoinExt(parallelOperation); });
+          std::atomic<ze_result_t> joinResult{ZE_RESULT_SUCCESS};
+          parallel_for(prop.maxConcurrency, [&](uint32_t) {
+            const ze_result_t result = ZeWrapper::zeRTASParallelOperationJoinExt(parallelOperation);
+            if (result != ZE_RESULT_SUCCESS) {
+              ze_result_t expected = ZE_RESULT_SUCCESS;
+              joinResult.compare_exchange_strong(expected, result, std::memory_order_relaxed);
+            }
+          });
+          err = joinResult.load(std::memory_order_relaxed);
         }
         
         fullBounds.extend(*(BBox3f*) &bounds);
