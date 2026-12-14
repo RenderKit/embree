@@ -420,11 +420,65 @@ namespace embree
         params->keyframeCount > geom->numTimeSteps - params->keyframeStart) {
       return ZE_RESULT_ERROR_INVALID_ARGUMENT;
     }
+    const uint32_t last = uint32_t(geom->numTimeSteps - 1);
+    auto keyTime = [&](uint32_t i) {
+      if (i == 0) {
+        return geom->time_range.lower;
+      }
+      if (i == last) {
+        return geom->time_range.upper;
+      }
+      return float(double(geom->time_range.lower) +
+                   (double(geom->time_range.upper) - geom->time_range.lower) * i / last);
+    };
     for (uint32_t p = 0; p < params->primIDCount; ++p) {
       ze_rtas_aabb_ext_t swept;
       getProceduralBounds(geom, geom->time_range, params->primID + p, 1, &swept);
       for (uint32_t k = 0; k < params->keyframeCount; ++k) {
         params->pBoundsOut[k * params->primIDCount + p] = swept;
+      }
+      if (swept.lower.x != float(pos_inf) && geom->getType() == Geometry::GTY_USER_GEOMETRY) {
+        const auto* user = static_cast<const AccelSet*>(geom);
+        for (uint32_t k = 0; k < params->keyframeCount; ++k) {
+          const BBox3fa b = user->bounds(params->primID + p, params->keyframeStart + k);
+          params->pBoundsOut[k * params->primIDCount + p] =
+            {{b.lower.x,b.lower.y,b.lower.z},{b.upper.x,b.upper.y,b.upper.z}};
+        }
+        continue;
+      }
+      const bool quaternionInstance =
+        (geom->getTypeMask() & Geometry::MTY_INSTANCE) &&
+        geom->gsubtype == AccelSet::GTY_SUBTYPE_INSTANCE_QUATERNION;
+      if (swept.lower.x == float(pos_inf) ||
+          (!(geom->getTypeMask() & Geometry::MTY_CURVES) && !quaternionInstance) ||
+          !params->keyframeCount) {
+        continue;
+      }
+      const uint32_t first = params->keyframeStart;
+      const uint32_t end = first + params->keyframeCount;
+      for (uint32_t k = 0; k < params->keyframeCount; ++k) {
+        auto& b = params->pBoundsOut[k * params->primIDCount + p];
+        b = {{pos_inf,pos_inf,pos_inf},{neg_inf,neg_inf,neg_inf}};
+      }
+      // Merge the endpoints of both adjacent segments into each shared keyframe.
+      for (uint32_t segment = first ? first - 1 : 0; segment < std::min(last, end); ++segment) {
+        const LBBox3fa bounds = geom->vlinearBounds(params->primID + p,
+                                                   BBox1f(keyTime(segment), keyTime(segment + 1)));
+        const BBox3fa endpoints[2] = {bounds.bounds0, bounds.bounds1};
+        for (uint32_t e = 0; e < 2; ++e) {
+          const uint32_t frame = segment + e;
+          if (frame < first || frame >= end) {
+            continue;
+          }
+          auto& dst = params->pBoundsOut[(frame - first) * params->primIDCount + p];
+          const BBox3fa& b = endpoints[e];
+          dst.lower.x = std::min(dst.lower.x, b.lower.x);
+          dst.lower.y = std::min(dst.lower.y, b.lower.y);
+          dst.lower.z = std::min(dst.lower.z, b.lower.z);
+          dst.upper.x = std::max(dst.upper.x, b.upper.x);
+          dst.upper.y = std::max(dst.upper.y, b.upper.y);
+          dst.upper.z = std::max(dst.upper.z, b.upper.z);
+        }
       }
     }
     return ZE_RESULT_SUCCESS;
