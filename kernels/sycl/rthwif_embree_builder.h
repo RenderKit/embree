@@ -76,7 +76,7 @@ namespace embree
 
   typedef vector_t<char,AccelAllocator<char>> AccelBufferData;
 
-  std::tuple<BBox3f, size_t> rthwifBuild(Scene* scene, AccelBufferData& buffer_o);
+  std::tuple<BBox3f, size_t, bool> rthwifBuild(Scene* scene, AccelBufferData& buffer_o);
 
   // The buffers containing the HW acceleration structures corresponding to the scene. One for each time segment, stored in a contiguous chunk of memory.
   // On devices with unified memory a USM shared allocation is used and hwaccelHost and hwaccelDevice point to the same USM shared memory.
@@ -103,6 +103,8 @@ namespace embree
         else
           return accelBufferHost.size();
       }
+
+      __forceinline bool hasMotionBlur() const { return hardwareMotionBlur; }
 
 #if !defined(__SYCL_DEVICE_ONLY__)
       __forceinline AccelBufferData& getAccelBufferData() {
@@ -134,6 +136,7 @@ namespace embree
 
     BBox3f hwaccel_bounds = empty;
     size_t hwaccel_stride; // the stride between two HW acceleration structures for different time segments stored in hwaccel.
+    bool hardwareMotionBlur = false; // time-aware queries are required, including through instances
     bool unifiedMemory;
     Device* device;
   };
