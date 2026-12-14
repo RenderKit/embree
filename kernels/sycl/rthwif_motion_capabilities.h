@@ -4,7 +4,6 @@
 #pragma once
 
 #include "../level_zero/ze_api.h"
-#include "ze_rtas_motion_blur_ext.h"
 
 namespace embree
 {

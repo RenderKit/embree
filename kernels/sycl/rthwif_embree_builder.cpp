@@ -12,7 +12,6 @@
 #include "../common/accelset.h"
 #include "../builders/primrefgen.h"
 #include "../level_zero/ze_wrapper.h"
-#include "ze_rtas_motion_blur_ext.h"
 
 namespace embree
 {
