@@ -139,7 +139,7 @@ __forceinline intel_ray_mblur_desc_t make_mblur_raydesc(const intel_ray_desc_t& 
 __forceinline Vec3f intel_get_hit_triangle_normal(intel_ray_query_t& query, intel_hit_type_t hit_type, float time, const RTCFeatureFlags feature_mask)
 {
   intel_float3 v[3];
-  if (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
+  if ((intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur) && feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
     intel_get_hit_triangle_vertices_mblur(query, v, hit_type, clamp(time,0.0f,1.0f));
   } else {
     intel_get_hit_triangle_vertices(query, v, hit_type);
@@ -287,7 +287,8 @@ __forceinline bool intersect_instance(intel_ray_query_t& query, RayHit& ray, Geo
 #endif
 
   uint32_t bvh_id = 0;
-  const bool mblur_build = (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) && object->accelBuffer.hasMotionBlur();
+  const bool mblur_build = (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) && object->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
   if (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
     float time = clamp(ray.time(),0.0f,1.0f);
     uint32_t numTimeSegments = object->getMaxTimeSegments();
@@ -363,7 +364,8 @@ __forceinline bool intersect_instance(intel_ray_query_t& query, Ray& ray, Geomet
 #endif
 
   uint32_t bvh_id = 0;
-  const bool mblur_build = (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) && object->accelBuffer.hasMotionBlur();
+  const bool mblur_build = (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) && object->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
   if (context->args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
     float time = clamp(ray.time(),0.0f,1.0f);
     uint32_t numTimeSegments = object->getMaxTimeSegments();
@@ -745,7 +747,8 @@ SYCL_EXTERNAL __attribute__((always_inline)) void rtcIntersectRTHW(sycl::global_
      raydesc.flags |= intel_ray_flags_force_non_opaque;
 
   uint32_t bvh_id = 0;
-  bool mblur_build = args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR && scene->accelBuffer.hasMotionBlur();
+  const bool mblur_build = args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR && scene->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
   float time = 0.0f;
   if (args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
     time = clamp(ray.time(),0.0f,1.0f);
@@ -867,7 +870,8 @@ SYCL_EXTERNAL __attribute__((always_inline)) void rtcOccludedRTHW(sycl::global_p
      raydesc.flags |= intel_ray_flags_force_non_opaque;
 
   uint32_t bvh_id = 0;
-  bool mblur_build = args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR && scene->accelBuffer.hasMotionBlur();
+  const bool mblur_build = args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR && scene->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
   float time = 0.0f;
   if (args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
     time = clamp(ray.time(),0.0f,1.0f);
