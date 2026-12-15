@@ -11,6 +11,8 @@
 #include "../builders/primrefgen.h"
 #include "../level_zero/ze_wrapper.h"
 
+#include <atomic>
+
 namespace embree
 {
   using namespace embree::isa;
@@ -486,6 +488,40 @@ namespace embree
     ze_result_t err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder creation failed");
+
+    ze_rtas_parallel_operation_ext_handle_t parallelOperation = nullptr;
+    const auto destroyBuilder = [&]() {
+      const auto handle = hBuilder;
+      hBuilder = nullptr;
+      return ZeWrapper::zeRTASBuilderDestroyExt(handle);
+    };
+    const auto destroyParallelOperation = [&]() {
+      const auto handle = parallelOperation;
+      parallelOperation = nullptr;
+      return ZeWrapper::zeRTASParallelOperationDestroyExt(handle);
+    };
+    auto cleanup = OnScopeExit([&]() {
+      if (parallelOperation) {
+        try {
+          const auto result = destroyParallelOperation();
+          if (result != ZE_RESULT_SUCCESS) {
+            std::fprintf(stderr, "parallel operation cleanup failed: 0x%x\n", unsigned(result));
+          }
+        } catch (const std::exception& e) {
+          std::fprintf(stderr, "parallel operation cleanup failed: %s\n", e.what());
+        }
+      }
+      if (hBuilder) {
+        try {
+          const auto result = destroyBuilder();
+          if (result != ZE_RESULT_SUCCESS) {
+            std::fprintf(stderr, "RTAS builder cleanup failed: 0x%x\n", unsigned(result));
+          }
+        } catch (const std::exception& e) {
+          std::fprintf(stderr, "RTAS builder cleanup failed: %s\n", e.what());
+        }
+      }
+    });
     
     auto getType = [&](unsigned int geomID) -> GEOMETRY_TYPE
     {
@@ -585,7 +621,6 @@ namespace embree
       assert(offset <= geomDescrData.size());
     }
 
-    ze_rtas_parallel_operation_ext_handle_t parallelOperation = nullptr;
     err = ZeWrapper::zeRTASParallelOperationCreateExt(hDriver, &parallelOperation);
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN, "parallel operation creation failed");
@@ -654,16 +689,22 @@ namespace embree
                                         accelBuffer, accelBufferBytes,
                                         parallelOperation,
                                         &time_range, &bounds, nullptr);
-        if (parallelOperation)
+        if (err == ZE_RESULT_EXT_RTAS_BUILD_DEFERRED)
         {
-          assert(err == ZE_RESULT_EXT_RTAS_BUILD_DEFERRED);
-
           ze_rtas_parallel_operation_ext_properties_t prop = { ZE_STRUCTURE_TYPE_RTAS_PARALLEL_OPERATION_EXT_PROPERTIES };
           err = ZeWrapper::zeRTASParallelOperationGetPropertiesExt(parallelOperation,&prop);
           if (err != ZE_RESULT_SUCCESS)
             throw_RTCError(RTC_ERROR_UNKNOWN, "get max concurrency failed");
           
-          parallel_for(prop.maxConcurrency, [&](uint32_t) { err = ZeWrapper::zeRTASParallelOperationJoinExt(parallelOperation); });
+          std::atomic<ze_result_t> joinResult{ZE_RESULT_SUCCESS};
+          parallel_for(prop.maxConcurrency, [&](uint32_t) {
+            const ze_result_t result = ZeWrapper::zeRTASParallelOperationJoinExt(parallelOperation);
+            if (result != ZE_RESULT_SUCCESS) {
+              ze_result_t expected = ZE_RESULT_SUCCESS;
+              joinResult.compare_exchange_strong(expected, result, std::memory_order_relaxed);
+            }
+          });
+          err = joinResult.load(std::memory_order_relaxed);
         }
         
         fullBounds.extend(*(BBox3f*) &bounds);
@@ -686,15 +727,16 @@ namespace embree
       throw_RTCError(RTC_ERROR_UNKNOWN,"build error");
 
     /* destroy parallel operation */
-    err = ZeWrapper::zeRTASParallelOperationDestroyExt(parallelOperation);
+    err = destroyParallelOperation();
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN, "parallel operation destruction failed");
 
     /* destroy rtas builder again */
-    err = ZeWrapper::zeRTASBuilderDestroyExt(hBuilder);
+    err = destroyBuilder();
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder destruction failed");
 
+    cleanup.deactivate();
     return std::tie(fullBounds, sizeTotal.rtasBufferSizeBytesExpected);
   }
 
