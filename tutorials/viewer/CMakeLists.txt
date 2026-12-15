@@ -82,6 +82,8 @@ SET(viewer_tests
   "models/points/min_width_oriented_discs.ecs"
 
   "models/quaternion_motion_blur/quaternion_quad.ecs"
+  "models/quaternion_motion_blur/quaternion_small_swing.ecs"
+  "models/quaternion_motion_blur/quaternion_double_cover.ecs"
 
   "models/subdiv/subdiv0.ecs"
   "models/subdiv/subdiv1.ecs"
