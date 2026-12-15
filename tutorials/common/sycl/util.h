@@ -43,7 +43,20 @@ namespace embree {
       }
     }
   }
-  
+
+  /* checks whether the device supports ray queries; false for non level zero devices */
+  inline bool check_ray_query_support(const sycl::device& device)
+  {
+    ze_device_handle_t hDevice;
+    try {
+      hDevice = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(device);
+    } catch (...) {
+      return false;
+    }
+
+    return ZeWrapper::rayQuerySupported(hDevice);
+  }
+
   inline void check_raytracing_support()
   {
     bool has_level_zero_support = false;
@@ -99,6 +112,7 @@ namespace embree {
 
     std::cout << "  raytracing = " << (ze_extension_ray_tracing ? "YES" : "NO") << std::endl;
     std::cout << "  rtas_builder = " << (ze_rtas_builder ? "YES" : "NO") << std::endl;
+    std::cout << "  ray_query_supported = " << (check_ray_query_support(device) ? "YES" : "NO") << std::endl;
 
     std::cout << std::endl;
   }

@@ -122,6 +122,14 @@ Possible properties to query are:
     `rtcCommitScene` can get invoked from multiple TBB worker threads
     concurrently. This feature is only supported starting with TBB 2019 Update 9.
 
++   `RTC_DEVICE_PROPERTY_SYCL_RAY_QUERY_SUPPORTED`: Queries whether the
+    SYCL device currently used by the Embree device supports ray queries
+    (1 if supported, 0 otherwise, also for non-SYCL devices). Embree
+    SYCL devices can be created for devices without ray query support,
+    but ray tracing on such devices is not functional, so applications
+    should check this property after `rtcNewSYCLDevice` and
+    `rtcSetDeviceSYCLDevice` and report an error to the user.
+
 #### EXIT STATUS
 
 On success returns the value of the queried property. For properties

@@ -27,7 +27,10 @@ struct ZeWrapper
 
   static ze_result_t init();
   static ze_result_t initRTASBuilder(ze_driver_handle_t hDriver);
-  
+
+  /*! checks whether the device supports ray queries (ZeWrapper::init() has to be called first) */
+  static bool rayQuerySupported(ze_device_handle_t hDevice);
+
   static ze_result_t zeMemFree(ze_context_handle_t, void*);
   static ze_result_t zeMemAllocHost(ze_context_handle_t, const ze_host_mem_alloc_desc_t*, size_t, size_t, void**);
   static ze_result_t zeMemAllocDevice(ze_context_handle_t, const ze_device_mem_alloc_desc_t*, size_t, size_t, ze_device_handle_t, void**);
