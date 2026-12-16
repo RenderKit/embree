@@ -531,8 +531,7 @@ namespace embree
     out->pAccelerationStructure = dynamic_cast<Scene*>(geom->object)->accelBuffer.getAccelBufferDeviceData(0);
   }
 
-  void createGeometryDescMBlur(char* out, Scene* scene, TriangleMesh* geom, size_t numTimeSteps,
-                               const ze_rtas_builder_motion_keyframes_ext_desc_t* motion)
+  void createGeometryDescMBlur(char* out, Scene* scene, TriangleMesh* geom, size_t numTimeSteps)
   {
     ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t* mout = (ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t*)out;
     memset(out,0,sizeof(*mout)+numTimeSteps*sizeof(void*));
@@ -546,7 +545,9 @@ namespace embree
     mout->triangleStride = geom->triangles.getStride();
     mout->vertexCount = geom->vertices0.size();
     mout->vertexStride = geom->vertices0.getStride();
-    mout->pMotion = motion;
+    mout->keyframeCount = geom->numTimeSteps;
+    mout->timeStart = geom->time_range.lower;
+    mout->timeEnd = geom->time_range.upper;
     const void** vbs = (const void**) (mout+1);
     for (size_t i=0; i<numTimeSteps; i++) {
       vbs[i] = geom->vertices[i].getPtr();
@@ -554,8 +555,7 @@ namespace embree
     mout->ppVertexBuffers = vbs;
   }
 
-  void createGeometryDescMBlur(char* out, Scene* scene, QuadMesh* geom, size_t numTimeSteps,
-                               const ze_rtas_builder_motion_keyframes_ext_desc_t* motion)
+  void createGeometryDescMBlur(char* out, Scene* scene, QuadMesh* geom, size_t numTimeSteps)
   {
     ze_rtas_builder_quads_motion_blur_geometry_info_ext_t* mout = (ze_rtas_builder_quads_motion_blur_geometry_info_ext_t*)out;
     memset(out,0,sizeof(*mout)+numTimeSteps*sizeof(void*));
@@ -569,7 +569,9 @@ namespace embree
     mout->quadStride = geom->quads.getStride();
     mout->vertexCount = geom->vertices0.size();
     mout->vertexStride = geom->vertices0.getStride();
-    mout->pMotion = motion;
+    mout->keyframeCount = geom->numTimeSteps;
+    mout->timeStart = geom->time_range.lower;
+    mout->timeEnd = geom->time_range.upper;
     const void** vbs = (const void**) (mout+1);
     for (size_t i=0; i<numTimeSteps; i++) {
       vbs[i] = geom->vertices[i].getPtr();
@@ -577,14 +579,13 @@ namespace embree
     mout->ppVertexBuffers = vbs;
   }
 
-  void createGeometryDesc(char* out, Scene* scene, Geometry* geom, GEOMETRY_TYPE type,
-                          const ze_rtas_builder_motion_keyframes_ext_desc_t* motion)
+  void createGeometryDesc(char* out, Scene* scene, Geometry* geom, GEOMETRY_TYPE type)
   {
     switch (type.type) {
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES  : return createGeometryDesc((ze_rtas_builder_triangles_geometry_info_ext_t*)out,scene,dynamic_cast<TriangleMesh*>(geom));
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS      : return createGeometryDesc((ze_rtas_builder_quads_geometry_info_ext_t*)out,scene,dynamic_cast<QuadMesh*>(geom));
-    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR: return createGeometryDescMBlur(out,scene,dynamic_cast<TriangleMesh*>(geom),geom->numTimeSteps,motion);
-    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR    : return createGeometryDescMBlur(out,scene,dynamic_cast<QuadMesh*>(geom),geom->numTimeSteps,motion);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR: return createGeometryDescMBlur(out,scene,dynamic_cast<TriangleMesh*>(geom),geom->numTimeSteps);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR    : return createGeometryDescMBlur(out,scene,dynamic_cast<QuadMesh*>(geom),geom->numTimeSteps);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL: return createGeometryDescProcedural((ze_rtas_builder_procedural_geometry_info_ext_t*)out,scene,geom);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR: {
       auto* desc = reinterpret_cast<ze_rtas_builder_procedural_motion_blur_geometry_info_ext_t*>(out);
@@ -595,7 +596,9 @@ namespace embree
       desc->primCount = proceduralPrimitiveCount(geom);
       desc->pfnGetBoundsCb = getProceduralMotionAABB;
       desc->pGeomUserPtr = geom;
-      desc->pMotion = motion;
+      desc->keyframeCount = geom->numTimeSteps;
+      desc->timeStart = geom->time_range.lower;
+      desc->timeEnd = geom->time_range.upper;
       return;
     }
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_INSTANCE:
@@ -790,9 +793,6 @@ namespace embree
       hasNativeMotion = true;
     }
     BBox1f mblur_time_range(0,1);
-    mvector<ze_rtas_builder_motion_keyframes_ext_desc_t> motionSchedules(
-      scene->device, hasNativeMotion ? scene->size() : 0);
-
     /* calculate size of geometry descriptor buffer */
     size_t totalBytes = 0;
     for (size_t geomID=0; geomID<scene->size(); geomID++)
@@ -818,20 +818,7 @@ namespace embree
       
       const GEOMETRY_TYPE type = getType(geomID);
       align(offset,alignof_RTHWIF_GEOMETRY(type));
-      const ze_rtas_builder_motion_keyframes_ext_desc_t* motion = nullptr;
-      if (type.type == ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR ||
-          type.type == ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR ||
-          type.type == ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR) {
-        auto& schedule = motionSchedules[geomID];
-        schedule = {};
-        schedule.stype = ZE_STRUCTURE_TYPE_RTAS_BUILDER_MOTION_KEYFRAMES_EXT_DESC;
-        schedule.keyframeCount = geom->numTimeSteps;
-        schedule.timeStart = geom->time_range.lower;
-        schedule.timeEnd = geom->time_range.upper;
-        motion = &schedule;
-      }
-      createGeometryDesc(&geomDescrData[offset],scene,scene->get(geomID),type,
-                         motion);
+      createGeometryDesc(&geomDescrData[offset],scene,geom,type);
       geomDescr[geomID] = (ze_rtas_builder_geometry_info_ext_t*) &geomDescrData[offset];
       offset += sizeof_RTHWIF_GEOMETRY(type);
       assert(offset <= geomDescrData.size());

@@ -10649,21 +10649,11 @@ typedef struct _ze_rtas_builder_instance_geometry_info_ext_t
 } ze_rtas_builder_instance_geometry_info_ext_t;
 
 /* Provisional motion-blur ABI: keep values and layouts in sync with ze-raytracing-support. */
-#define ZE_STRUCTURE_TYPE_RTAS_BUILDER_MOTION_KEYFRAMES_EXT_DESC ((ze_structure_type_t)0x7fff0037)
 #define ZE_STRUCTURE_TYPE_RTAS_GEOMETRY_MOTION_BLUR_AABBS_EXT_CB_PARAMS ((ze_structure_type_t)0x7fff003b)
 #define ZE_RTAS_BUILDER_EXT_VERSION_1_1 ((ze_rtas_builder_ext_version_t)ZE_MAKE_VERSION(1, 1))
 #define ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR ((ze_rtas_builder_geometry_type_ext_t)0xf0)
 #define ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR ((ze_rtas_builder_geometry_type_ext_t)0xf1)
 #define ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR ((ze_rtas_builder_geometry_type_ext_t)0xf2)
-
-typedef struct _ze_rtas_builder_motion_keyframes_ext_desc_t
-{
-    ze_structure_type_t stype;
-    const void* pNext;
-    uint32_t keyframeCount;
-    float timeStart;
-    float timeEnd;
-} ze_rtas_builder_motion_keyframes_ext_desc_t;
 
 typedef struct _ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t
 {
@@ -10678,7 +10668,9 @@ typedef struct _ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t
     uint32_t vertexStride;
     const void* pTriangleBuffer;
     const void* const* ppVertexBuffers;
-    const ze_rtas_builder_motion_keyframes_ext_desc_t* pMotion;
+    uint32_t keyframeCount;
+    float timeStart;
+    float timeEnd;
 } ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t;
 
 typedef struct _ze_rtas_builder_quads_motion_blur_geometry_info_ext_t
@@ -10694,7 +10686,9 @@ typedef struct _ze_rtas_builder_quads_motion_blur_geometry_info_ext_t
     uint32_t vertexStride;
     const void* pQuadBuffer;
     const void* const* ppVertexBuffers;
-    const ze_rtas_builder_motion_keyframes_ext_desc_t* pMotion;
+    uint32_t keyframeCount;
+    float timeStart;
+    float timeEnd;
 } ze_rtas_builder_quads_motion_blur_geometry_info_ext_t;
 
 typedef struct _ze_rtas_geometry_motion_blur_aabbs_ext_cb_params_t
@@ -10723,7 +10717,9 @@ typedef struct _ze_rtas_builder_procedural_motion_blur_geometry_info_ext_t
     uint32_t primCount;
     ze_rtas_geometry_motion_blur_aabbs_cb_ext_t pfnGetBoundsCb;
     void* pGeomUserPtr;
-    const ze_rtas_builder_motion_keyframes_ext_desc_t* pMotion;
+    uint32_t keyframeCount;
+    float timeStart;
+    float timeEnd;
 } ze_rtas_builder_procedural_motion_blur_geometry_info_ext_t;
 
 ///////////////////////////////////////////////////////////////////////////////
