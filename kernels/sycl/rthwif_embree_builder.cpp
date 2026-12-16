@@ -42,7 +42,7 @@ namespace embree
       size_t rtstack_bytes = (64+maxBVHLevels*(64+32)+63)&-64;
       size_t num_rtstacks = 1<<17; // this is sufficiently large also for PVC
       size_t dispatchGlobalSize = 128+num_rtstacks*rtstack_bytes;
-      return dispatchGlobalSize;
+      return dispatchGlobalSize + 255;
     }
   };
 
@@ -58,10 +58,8 @@ namespace embree
     memset(dispatchGlobalsPtr, 0, dispatchGlobalSize);
 
     DispatchGlobals* dg = (DispatchGlobals*) dispatchGlobalsPtr;
-    /* the hardware requires the RT-stack base to be 256-byte aligned; the
-     * default dispatch-globals size (128 + N*rtstack_bytes with 64-byte
-     * aligned rtstack_bytes) only guarantees 128 alignment */
-    dg->rtMemBasePtr = ((uint64_t) dispatchGlobalsPtr + dispatchGlobalSize + 255) & ~(uint64_t)255;
+    /* The extra allocation padding keeps the aligned stack base within the buffer. */
+    dg->rtMemBasePtr = ((uint64_t) dispatchGlobalsPtr + dispatchGlobalSize) & ~(uint64_t)255;
     dg->callStackHandlerKSP = 0;
     dg->asyncStackSize = 0;
     dg->numDSSRTStacks = 0;
