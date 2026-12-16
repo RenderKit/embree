@@ -767,7 +767,6 @@ namespace embree
     }
     assert(maxTimeSegments > 0);
 
-    bool sceneMotionBlur = false;
     bool hasNativeMotion = false;
     for (size_t geomID=0; geomID<scene->size(); geomID++) {
       Geometry* geom = scene->get(geomID);
@@ -775,7 +774,6 @@ namespace embree
         continue;
       }
 
-      sceneMotionBlur = true;
       const auto type = getType(geomID).type;
       if (type != ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR &&
           type != ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR &&
@@ -790,51 +788,58 @@ namespace embree
 
       hasNativeMotion = true;
     }
-    BBox1f mblur_time_range(0,1);
-    /* calculate size of geometry descriptor buffer */
-    size_t totalBytes = 0;
-    for (size_t geomID=0; geomID<scene->size(); geomID++)
-    {
-      Geometry* geom = scene->get(geomID);
-      if (geom == nullptr) continue;
-      
-      const GEOMETRY_TYPE type = getType(geomID);
-      align(totalBytes,alignof_RTHWIF_GEOMETRY(type));
-      totalBytes += sizeof_RTHWIF_GEOMETRY(type);
-    }
-
-    /* fill geomdesc buffers */
-    mvector<ze_rtas_builder_geometry_info_ext_t*> geomDescr(scene->device, scene->size());
-    mvector<char> geomDescrData(scene->device,totalBytes);
-
-    size_t offset = 0;
-    for (size_t geomID=0; geomID<scene->size(); geomID++)
-    {
-      geomDescr[geomID] = nullptr;     
-      Geometry* geom = scene->get(geomID);
-      if (geom == nullptr) continue;
-      
-      const GEOMETRY_TYPE type = getType(geomID);
-      align(offset,alignof_RTHWIF_GEOMETRY(type));
-      createGeometryDesc(&geomDescrData[offset],scene,geom,type);
-      geomDescr[geomID] = (ze_rtas_builder_geometry_info_ext_t*) &geomDescrData[offset];
-      offset += sizeof_RTHWIF_GEOMETRY(type);
-      assert(offset <= geomDescrData.size());
-    }
-    const bool singleMotionAccel = (hardwareMotion && sceneMotionBlur) || instancedMotionBlur;
-
     ze_rtas_builder_ext_desc_t builderDesc = {
       ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_DESC, nullptr,
       hasNativeMotion ? ZE_RTAS_BUILDER_EXT_VERSION_1_1 : ZE_RTAS_BUILDER_EXT_VERSION_CURRENT
     };
     ze_rtas_builder_ext_handle_t hBuilder = nullptr;
     err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+    if (hasNativeMotion &&
+        (err == ZE_RESULT_ERROR_INVALID_ENUMERATION ||
+         err == ZE_RESULT_ERROR_UNSUPPORTED_ENUMERATION ||
+         err == ZE_RESULT_ERROR_UNSUPPORTED_FEATURE)) {
+      hardwareMotion = false;
+      hasNativeMotion = false;
+      builderDesc.builderVersion = ZE_RTAS_BUILDER_EXT_VERSION_CURRENT;
+      err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+    }
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder creation failed");
 
-    ze_rtas_parallel_operation_ext_handle_t parallelOperation = nullptr;
+    mvector<ze_rtas_builder_geometry_info_ext_t*> geomDescr(scene->device, scene->size());
+    mvector<char> geomDescrData(scene->device, 0);
+    auto fillGeometryDescs = [&] {
+      size_t totalBytes = 0;
+      for (size_t geomID=0; geomID<scene->size(); geomID++)
+      {
+        Geometry* geom = scene->get(geomID);
+        if (geom == nullptr) continue;
+
+        const GEOMETRY_TYPE type = getType(geomID);
+        align(totalBytes,alignof_RTHWIF_GEOMETRY(type));
+        totalBytes += sizeof_RTHWIF_GEOMETRY(type);
+      }
+
+      geomDescrData.resize(totalBytes);
+      size_t offset = 0;
+      for (size_t geomID=0; geomID<scene->size(); geomID++)
+      {
+        geomDescr[geomID] = nullptr;
+        Geometry* geom = scene->get(geomID);
+        if (geom == nullptr) continue;
+
+        const GEOMETRY_TYPE type = getType(geomID);
+        align(offset,alignof_RTHWIF_GEOMETRY(type));
+        createGeometryDesc(&geomDescrData[offset],scene,geom,type);
+        geomDescr[geomID] = (ze_rtas_builder_geometry_info_ext_t*) &geomDescrData[offset];
+        offset += sizeof_RTHWIF_GEOMETRY(type);
+        assert(offset <= geomDescrData.size());
+      }
+    };
+    fillGeometryDescs();
 
     /* estimate static accel size */
+    BBox1f mblur_time_range(0,1);
     BBox1f time_range(0,1);
     ze_rtas_aabb_ext_t bounds;
     ze_rtas_builder_build_op_ext_desc_t args;
@@ -855,12 +860,27 @@ namespace embree
     
     ze_rtas_builder_ext_properties_t sizeTotal = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_PROPERTIES };
     err = ZeWrapper::zeRTASBuilderGetBuildPropertiesExt(hBuilder,&args,&sizeTotal);
-    if (err == ZE_RESULT_ERROR_UNSUPPORTED_FEATURE) {
-      throw_RTCError(RTC_ERROR_INVALID_OPERATION, "requested RTAS features are unsupported by the device or builder");
+    if (hasNativeMotion && err == ZE_RESULT_ERROR_UNSUPPORTED_FEATURE) {
+      err = ZeWrapper::zeRTASBuilderDestroyExt(hBuilder);
+      if (err != ZE_RESULT_SUCCESS)
+        throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder destruction failed");
+      hardwareMotion = false;
+      hasNativeMotion = false;
+      fillGeometryDescs();
+      builderDesc.builderVersion = ZE_RTAS_BUILDER_EXT_VERSION_CURRENT;
+      hBuilder = nullptr;
+      err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+      if (err != ZE_RESULT_SUCCESS)
+        throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder creation failed");
+      args.ppGeometries = (const ze_rtas_builder_geometry_info_ext_t**) geomDescr.data();
+      sizeTotal = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_PROPERTIES };
+      err = ZeWrapper::zeRTASBuilderGetBuildPropertiesExt(hBuilder,&args,&sizeTotal);
     }
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN,"BVH size estimate failed");
 
+    const bool singleMotionAccel = hasNativeMotion || instancedMotionBlur;
+    ze_rtas_parallel_operation_ext_handle_t parallelOperation = nullptr;
     err = ZeWrapper::zeRTASParallelOperationCreateExt(hDriver, &parallelOperation);
     if (err != ZE_RESULT_SUCCESS) {
       throw_RTCError(RTC_ERROR_UNKNOWN, "parallel operation creation failed");
