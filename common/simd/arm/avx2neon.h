@@ -131,15 +131,15 @@ AVX2NEON_ABI float32x4_t dpps_neon(const float32x4_t& a,const float32x4_t& b)
 {
     float v;
     v = 0;
-    v += (code & 0x10) ? a[0]*b[0] : 0;
-    v += (code & 0x20) ? a[1]*b[1] : 0;
-    v += (code & 0x40) ? a[2]*b[2] : 0;
-    v += (code & 0x80) ? a[3]*b[3] : 0;
-    float32x4_t res;
-    res[0] = (code & 0x1) ? v : 0;
-    res[1] = (code & 0x2) ? v : 0;
-    res[2] = (code & 0x4) ? v : 0;
-    res[3] = (code & 0x8) ? v : 0;
+    v += (code & 0x10) ? vgetq_lane_f32(a, 0)*vgetq_lane_f32(b, 0) : 0;
+    v += (code & 0x20) ? vgetq_lane_f32(a, 1)*vgetq_lane_f32(b, 1) : 0;
+    v += (code & 0x40) ? vgetq_lane_f32(a, 2)*vgetq_lane_f32(b, 2) : 0;
+    v += (code & 0x80) ? vgetq_lane_f32(a, 3)*vgetq_lane_f32(b, 3) : 0;
+    float32x4_t res = vdupq_n_f32(0);
+    res = vsetq_lane_f32((code & 0x1) ? v : 0, res, 0);
+    res = vsetq_lane_f32((code & 0x2) ? v : 0, res, 1);
+    res = vsetq_lane_f32((code & 0x4) ? v : 0, res, 2);
+    res = vsetq_lane_f32((code & 0x8) ? v : 0, res, 3);
     return res;
 }
 
