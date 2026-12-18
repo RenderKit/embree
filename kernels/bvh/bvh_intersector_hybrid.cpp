@@ -693,7 +693,12 @@ namespace embree
                 set(terminated, i);
             }
             if (all(terminated)) break;
+#if defined(__AVX512VL__)
+            if (any(terminated))
+              tray.tfar = select(terminated, vfloat<K>(neg_inf), tray.tfar);
+#else
             tray.tfar = select(terminated, vfloat<K>(neg_inf), tray.tfar);
+#endif
             continue;
           }
         }
@@ -769,7 +774,12 @@ namespace embree
         size_t lazy_node = 0;
         terminated |= valid_leaf & PrimitiveIntersectorK::occluded(valid_leaf, This, pre, ray, context, prim, items, tray, lazy_node);
         if (all(terminated)) break;
+#if defined(__AVX512VL__)
+        if (any(terminated))
+          tray.tfar = select(terminated, vfloat<K>(neg_inf), tray.tfar); // ignore node intersections for terminated rays
+#else
         tray.tfar = select(terminated, vfloat<K>(neg_inf), tray.tfar); // ignore node intersections for terminated rays
+#endif
 
         if (unlikely(lazy_node)) {
           *sptr_node = lazy_node; sptr_node++;
@@ -908,7 +918,12 @@ namespace embree
           terminated |= valid_leaf & PrimitiveIntersectorK::occluded(valid_leaf, This, pre, ray, context, prim, items, tray, lazy_node);
           octant_valid &= !terminated;
           if (unlikely(none(octant_valid))) break;
+#if defined(__AVX512VL__)
+          if (any(terminated))
+            tray.tfar = select(terminated, vfloat<K>(neg_inf), tray.tfar); // ignore node intersections for terminated rays
+#else
           tray.tfar = select(terminated, vfloat<K>(neg_inf), tray.tfar); // ignore node intersections for terminated rays
+#endif
 
           if (unlikely(lazy_node)) {
             stackPtr->ptr  = lazy_node;
