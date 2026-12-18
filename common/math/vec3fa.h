@@ -171,7 +171,16 @@ namespace embree
   }
 
   __forceinline Vec3fa zero_fix(const Vec3fa& a) {
+#if defined(__AVX512VL__)
+    /* Select-free variant: with AVX-512 masks the blend below becomes a merge-masked broadcast load
+     * (vbroadcastss mem, xmm{k}) after the division in TravRayBase, which is very slow on Nova Lake E-cores.
+     * copysign(max(|a|, min_rcp_input), a) is identical for |a| >= min_rcp_input; smaller values keep
+     * their sign (original: always +min_rcp_input). */
+    const __m128 sign = _mm_and_ps(a.m128, _mm_castsi128_ps(_mm_set1_epi32(int(0x80000000))));
+    return _mm_or_ps(_mm_max_ps(abs(a).m128, _mm_set1_ps(min_rcp_input)), sign);
+#else
     return blendv_ps(a.m128, _mm_set1_ps(min_rcp_input), _mm_cmplt_ps (abs(a).m128, _mm_set1_ps(min_rcp_input)));
+#endif
   }
   __forceinline Vec3fa rcp_safe(const Vec3fa& a) {
     return rcp(zero_fix(a));
@@ -579,7 +588,12 @@ namespace embree
   }
 
   __forceinline Vec3fx zero_fix(const Vec3fx& a) {
+#if defined(__AVX512VL__)
+    const __m128 sign = _mm_and_ps(a.m128, _mm_castsi128_ps(_mm_set1_epi32(int(0x80000000))));
+    return _mm_or_ps(_mm_max_ps(abs(a).m128, _mm_set1_ps(min_rcp_input)), sign);
+#else
     return blendv_ps(a.m128, _mm_set1_ps(min_rcp_input), _mm_cmplt_ps (abs(a).m128, _mm_set1_ps(min_rcp_input)));
+#endif
   }
   __forceinline Vec3fx rcp_safe(const Vec3fx& a) {
     return rcp(zero_fix(a));
