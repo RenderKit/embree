@@ -103,8 +103,8 @@ namespace embree
   __forceinline Vec2fa rsqrt( const Vec2fa& a ) { return Vec2fa(sycl::rsqrt(a.x),sycl::rsqrt(a.y)); }
 
   __forceinline Vec2fa zero_fix(const Vec2fa& a) {
-    const float x = sycl::fabs(a.x) < min_rcp_input ? min_rcp_input : a.x;
-    const float y = sycl::fabs(a.y) < min_rcp_input ? min_rcp_input : a.y;
+    const float x = sycl::fabs(a.x) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.x) : a.x;
+    const float y = sycl::fabs(a.y) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.y) : a.y;
     return Vec2fa(x,y);
   }
   __forceinline Vec2fa rcp_safe(const Vec2fa& a) {

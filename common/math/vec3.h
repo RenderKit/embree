@@ -73,11 +73,18 @@ namespace embree
   template<typename T> __forceinline Vec3<T> rsqrt     ( const Vec3<T>& a ) { return Vec3<T>(rsqrt(a.x), rsqrt(a.y), rsqrt(a.z)); }
   template<typename T> __forceinline Vec3<T> sqrt      ( const Vec3<T>& a ) { return Vec3<T>(sqrt (a.x), sqrt (a.y), sqrt (a.z)); }
 
+  __forceinline float zero_fix_comp(const float& x) {
+    return abs(x) < min_rcp_input ? copysignf(float(min_rcp_input), x) : x;
+  }
+  template<typename T> __forceinline T zero_fix_comp(const T& x) {
+    return max(T(min_rcp_input), abs(x)) | signmsk(x);
+  }
+
   template<typename T> __forceinline Vec3<T> zero_fix( const Vec3<T>& a )
   {
-    return Vec3<T>(select(abs(a.x)<min_rcp_input,T(min_rcp_input),a.x),
-                   select(abs(a.y)<min_rcp_input,T(min_rcp_input),a.y),
-                   select(abs(a.z)<min_rcp_input,T(min_rcp_input),a.z));
+    return Vec3<T>(zero_fix_comp(a.x),
+                   zero_fix_comp(a.y),
+                   zero_fix_comp(a.z));
   }
   template<typename T> __forceinline Vec3<T> rcp_safe(const Vec3<T>& a) { return rcp(zero_fix(a)); }
 

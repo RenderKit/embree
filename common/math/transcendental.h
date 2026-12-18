@@ -257,7 +257,12 @@ __forceinline T asin(const T &x0)
 
   v = select(v < 0.f, T(0.f), v);
   v = select(isneg, -v, v);
+#if defined(__AVX512VL__)
+  if (unlikely(any(isnan)))
+    v = select(isnan, T(cast_i2f(0x7fc00000)), v);
+#else
   v = select(isnan, T(cast_i2f(0x7fc00000)), v);
+#endif
 
   return v;
 }

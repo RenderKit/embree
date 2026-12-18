@@ -99,9 +99,9 @@ namespace embree
   __forceinline Vec3fa rsqrt( const Vec3fa& a ) { return Vec3fa(sycl::rsqrt(a.x),sycl::rsqrt(a.y),sycl::rsqrt(a.z)); }
 
   __forceinline Vec3fa zero_fix(const Vec3fa& a) {
-    const float x = sycl::fabs(a.x) < min_rcp_input ? min_rcp_input : a.x;
-    const float y = sycl::fabs(a.y) < min_rcp_input ? min_rcp_input : a.y;
-    const float z = sycl::fabs(a.z) < min_rcp_input ? min_rcp_input : a.z;
+    const float x = sycl::fabs(a.x) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.x) : a.x;
+    const float y = sycl::fabs(a.y) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.y) : a.y;
+    const float z = sycl::fabs(a.z) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.z) : a.z;
     return Vec3fa(x,y,z);
   }
   __forceinline Vec3fa rcp_safe(const Vec3fa& a) {
@@ -400,9 +400,9 @@ namespace embree
   __forceinline Vec3fx rsqrt( const Vec3fx& a ) { return Vec3fx(sycl::rsqrt(a.x),sycl::rsqrt(a.y),sycl::rsqrt(a.z),sycl::rsqrt(a.w)); }
 
   __forceinline Vec3fx zero_fix(const Vec3fx& a) {
-    const float x = sycl::fabs(a.x) < min_rcp_input ? min_rcp_input : a.x;
-    const float y = sycl::fabs(a.y) < min_rcp_input ? min_rcp_input : a.y;
-    const float z = sycl::fabs(a.z) < min_rcp_input ? min_rcp_input : a.z;
+    const float x = sycl::fabs(a.x) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.x) : a.x;
+    const float y = sycl::fabs(a.y) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.y) : a.y;
+    const float z = sycl::fabs(a.z) < min_rcp_input ? sycl::copysign(float(min_rcp_input), a.z) : a.z;
     return Vec3fx(x,y,z);
   }
   __forceinline Vec3fx rcp_safe(const Vec3fx& a) {

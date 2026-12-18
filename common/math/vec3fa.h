@@ -171,7 +171,11 @@ namespace embree
   }
 
   __forceinline Vec3fa zero_fix(const Vec3fa& a) {
-    return blendv_ps(a.m128, _mm_set1_ps(min_rcp_input), _mm_cmplt_ps (abs(a).m128, _mm_set1_ps(min_rcp_input)));
+    /* Select-free variant: avoids merge-masked broadcast loads (vbroadcastss mem, xmm{k})
+     * under AVX-512/AVX10.2 on Nova Lake E-cores, preserves sign for near-zero negatives,
+     * and preserves NaN (x86 MAXPS returns its second operand when either input is NaN). */
+    const __m128 sign = _mm_and_ps(a.m128, _mm_castsi128_ps(_mm_set1_epi32(int(0x80000000))));
+    return _mm_or_ps(_mm_max_ps(_mm_set1_ps(min_rcp_input), abs(a).m128), sign);
   }
   __forceinline Vec3fa rcp_safe(const Vec3fa& a) {
     return rcp(zero_fix(a));
@@ -579,7 +583,8 @@ namespace embree
   }
 
   __forceinline Vec3fx zero_fix(const Vec3fx& a) {
-    return blendv_ps(a.m128, _mm_set1_ps(min_rcp_input), _mm_cmplt_ps (abs(a).m128, _mm_set1_ps(min_rcp_input)));
+    const __m128 sign = _mm_and_ps(a.m128, _mm_castsi128_ps(_mm_set1_epi32(int(0x80000000))));
+    return _mm_or_ps(_mm_max_ps(_mm_set1_ps(min_rcp_input), abs(a).m128), sign);
   }
   __forceinline Vec3fx rcp_safe(const Vec3fx& a) {
     return rcp(zero_fix(a));
