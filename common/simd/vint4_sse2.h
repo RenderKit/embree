@@ -28,7 +28,7 @@ namespace embree
 
     enum  { size = 4 };                    // number of SIMD elements
     // See vboolf4_sse2.h for why the wrapper is restricted to MSVC/ARM64.
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     union { __m128i_wrapper v; int i[4]; }; // data
 #else
     union { __m128i v; int i[4]; };         // data
@@ -43,7 +43,7 @@ namespace embree
     __forceinline vint4& operator =(const vint4& a) { v = a.v; return *this; }
 
     __forceinline vint(__m128i a) : v(a) {}
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     __forceinline operator const __m128i&() const { return v.data; }
     __forceinline operator       __m128i&()       { return v.data; }
 #else
@@ -54,7 +54,7 @@ namespace embree
     __forceinline vint(int a) : v(_mm_set1_epi32(a)) {}
     __forceinline vint(int a, int b, int c, int d) : v(_mm_set_epi32(d, c, b, a)) {}
 
-#if !defined(_M_ARM64) || defined(__clang__)
+#if !defined(EMBREE_ARM64_MSVC)
     __forceinline explicit vint(__m128 a) : v(_mm_cvtps_epi32(a)) {}
 #endif
 #if defined(__AVX512VL__)
@@ -457,7 +457,7 @@ namespace embree
 #if defined(EMBREE_ARM64)
     template<int i0, int i1, int i2, int i3>
     __forceinline vint4 shuffle(const vint4& v) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         return vreinterpretq_s32_u8(vqtbl1q_u8( (uint8x16_t)v.v, _MN_SHUFFLE(i0, i1, i2, i3)));
 #else
         uint8x16_t _shuffle = _MN_SHUFFLE(i0, i1, i2, i3);
@@ -466,7 +466,7 @@ namespace embree
     }
     template<int i0, int i1, int i2, int i3>
     __forceinline vint4 shuffle(const vint4& a, const vint4& b) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         return vreinterpretq_s32_u8(vqtbl2q_u8( (uint8x16x2_t){(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
 #else
         uint8x16x2_t _ab = {(uint8x16_t)a.v, (uint8x16_t)b.v};
@@ -513,7 +513,7 @@ namespace embree
     uint64x2_t x = uint64x2_t(v.v);
     return x[0];
   }
-#elif defined(_M_ARM64)
+#elif defined(EMBREE_ARM64_MSVC)
   __forceinline size_t toSizeT(const vint4& v) {
     return v.v.data.n128_u64[0];
   }

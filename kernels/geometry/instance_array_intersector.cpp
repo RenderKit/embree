@@ -327,7 +327,7 @@ namespace embree
       return occluded;
     }
 
-#if defined(__SSE__) || defined(__ARM_NEON)
+#if defined(__SSE__) || defined(__ARM_NEON) || defined(EMBREE_ARM64)
     template struct InstanceArrayIntersectorK<4>;
     template struct InstanceArrayIntersectorKMB<4>;
 #endif

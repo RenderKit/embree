@@ -28,7 +28,7 @@ namespace embree
 
     enum  { size = 4 }; // number of SIMD elements
     // See vboolf4_sse2.h for why the wrapper is restricted to MSVC/ARM64.
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     union { __m128i_wrapper v; unsigned int i[4]; }; // data
 #else
     union { __m128i v; unsigned int i[4]; };         // data
@@ -43,7 +43,7 @@ namespace embree
     __forceinline vuint4& operator =(const vuint4& a) { v = a.v; return *this; }
 
     __forceinline vuint(const __m128i a) : v(a) {}
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     __forceinline operator const __m128i&() const { return v.data; }
     __forceinline operator       __m128i&()       { return v.data; }
 #else
@@ -242,7 +242,7 @@ namespace embree
   __forceinline vuint4 operator ^(const vuint4& a, unsigned int  b) { return a ^ vuint4(b); }
   __forceinline vuint4 operator ^(unsigned int  a, const vuint4& b) { return vuint4(a) ^ b; }
 
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
   __forceinline vuint4 operator <<(const vuint4& a, unsigned int n) { return _mm_slli_epi32(a, n); }
   __forceinline vuint4 operator >>(const vuint4& a, unsigned int n) { return _mm_srli_epi32(a, n); }
 
@@ -376,7 +376,7 @@ namespace embree
 #if defined(EMBREE_ARM64)
   template<int i0, int i1, int i2, int i3>
   __forceinline vuint4 shuffle(const vuint4& v) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     return vreinterpretq_s32_u8(vqtbl1q_u8( (uint8x16_t)v.v, _MN_SHUFFLE(i0, i1, i2, i3)));
 #else
     uint8x16_t _shuffle = _MN_SHUFFLE(i0, i1, i2, i3);
@@ -385,7 +385,7 @@ namespace embree
   }
   template<int i0, int i1, int i2, int i3>
   __forceinline vuint4 shuffle(const vuint4& a, const vuint4& b) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     return vreinterpretq_s32_u8(vqtbl2q_u8( (uint8x16x2_t){(uint8x16_t)a.v, (uint8x16_t)b.v}, _MF_SHUFFLE(i0, i1, i2, i3)));
 #else
     uint8x16x2_t _ab = {(uint8x16_t)a.v, (uint8x16_t)b.v};

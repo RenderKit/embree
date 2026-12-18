@@ -45,7 +45,7 @@ namespace embree
     __forceinline explicit Vec2fa( const float a ) : m128(_mm_set1_ps(a)) {}
     __forceinline          Vec2fa( const float x, const float y) : m128(_mm_set_ps(y, y, y, x)) {}
 
-#if !defined(_M_ARM64) || defined(__clang__)
+#if !defined(EMBREE_ARM64_MSVC)
     __forceinline explicit Vec2fa( const __m128i a ) : m128(_mm_cvtepi32_ps(a)) {}
 #endif
 

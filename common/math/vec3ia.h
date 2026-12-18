@@ -41,7 +41,7 @@ namespace embree
 
     __forceinline explicit Vec3ia( const int a ) : m128(_mm_set1_epi32(a)) {}
     __forceinline          Vec3ia( const int x, const int y, const int z) : m128(_mm_set_epi32(z, z, y, x)) {}
-#if !defined(_M_ARM64) || defined(__clang__)
+#if !defined(EMBREE_ARM64_MSVC)
     __forceinline explicit Vec3ia( const __m128 a ) : m128(_mm_cvtps_epi32(a)) {}
 #endif
 

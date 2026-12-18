@@ -83,7 +83,7 @@ __m128 _mm_maskload_ps (float const * mem_addr, __m128i mask)
     float32x4_t res;
     uint32x4_t mask_u32 = vreinterpretq_u32_m128i(mask);
     for (int i=0;i<4;i++) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         if (mask_u32[i] & 0x80000000) res[i] = mem_addr[i]; else res[i] = 0;
 #else
         if (mask_u32.n128_u32[i] & 0x80000000) res.n128_f32[i] = mem_addr[i]; else res.n128_f32[i] = 0;
@@ -98,7 +98,7 @@ void _mm_maskstore_ps (float * mem_addr, __m128i mask, __m128 a)
     float32x4_t a_f32 = vreinterpretq_f32_m128(a);
     uint32x4_t mask_u32 = vreinterpretq_u32_m128i(mask);
     for (int i=0;i<4;i++) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         if (mask_u32[i] & 0x80000000) mem_addr[i] = a_f32[i];
 #else
         if (mask_u32.n128_u32[i] & 0x80000000) mem_addr[i] = a_f32.n128_f32[i];
@@ -112,7 +112,7 @@ void _mm_maskstore_epi32 (int * mem_addr, __m128i mask, __m128i a)
     uint32x4_t mask_u32 = vreinterpretq_u32_m128i(mask);
     int32x4_t a_s32 = vreinterpretq_s32_m128i(a);
     for (int i=0;i<4;i++) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         if (mask_u32[i] & 0x80000000) mem_addr[i] = a_s32[i];
 #else
         if (mask_u32.n128_u32[i] & 0x80000000) mem_addr[i] = a_s32.n128_i32[i];
@@ -148,7 +148,7 @@ inline float32x4_t dpps_neon<0x7f>(const float32x4_t& a,const float32x4_t& b)
 {
     float v;
     float32x4_t m = _mm_mul_ps(a,b);
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     m[3] = 0;
 #else
     m.n128_f32[3] = 0;
@@ -176,7 +176,7 @@ __m128 _mm_permutevar_ps (__m128 a, __m128i b)
     float32x4_t x;
     for (int i=0;i<4;i++)
     {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         x[i] = a[b_u32[i]];
 #else
         x.n128_f32[i] = a.n128_f32[b_u32.n128_u32[i]];
@@ -649,7 +649,7 @@ AVX2NEON_ABI
 __m256i _mm256_set_epi64x (int64_t e3, int64_t e2, int64_t e1, int64_t e0)
 {
     __m256i res;
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     int64x2_t t0 = {e0,e1};
     int64x2_t t1 = {e2,e3};
 #else
@@ -669,7 +669,7 @@ AVX2NEON_ABI
 __m256i _mm256_setr_epi64x (int64_t e0, int64_t e1, int64_t e2, int64_t e3)
 {
     __m256i res;
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     int64x2_t t0 = {e0,e1};
     int64x2_t t1 = {e2,e3};
 #else
@@ -691,7 +691,7 @@ __m256i _mm256_setr_epi64x (int64_t e0, int64_t e1, int64_t e2, int64_t e3)
 AVX2NEON_ABI
 __m256i _mm256_set_epi8 (char e31, char e30, char e29, char e28, char e27, char e26, char e25, char e24, char e23, char e22, char e21, char e20, char e19, char e18, char e17, char e16, char e15, char e14, char e13, char e12, char e11, char e10, char e9, char e8, char e7, char e6, char e5, char e4, char e3, char e2, char e1, char e0)
 {
-#if defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     char lo_arr[16] = {e0,e1,e2,e3,e4,e5,e6,e7,e8,e9,e10,e11,e12,e13,e14,e15};
     char hi_arr[16] = {e16,e17,e18,e19,e20,e21,e22,e23,e24,e25,e26,e27,e28,e29,e30,e31};
     int8x16_t lo;
@@ -712,7 +712,7 @@ __m256i _mm256_set_epi8 (char e31, char e30, char e29, char e28, char e27, char 
 AVX2NEON_ABI
 __m256i _mm256_setr_epi8 (char e0, char e1, char e2, char e3, char e4, char e5, char e6, char e7, char e8, char e9, char e10, char e11, char e12, char e13, char e14, char e15, char e16, char e17, char e18, char e19, char e20, char e21, char e22, char e23, char e24, char e25, char e26, char e27, char e28, char e29, char e30, char e31)
 {
-#if defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     char lo_arr[16] = {e0,e1,e2,e3,e4,e5,e6,e7,e8,e9,e10,e11,e12,e13,e14,e15};
     char hi_arr[16] = {e16,e17,e18,e19,e20,e21,e22,e23,e24,e25,e26,e27,e28,e29,e30,e31};
     int8x16_t lo;
@@ -734,7 +734,7 @@ __m256i _mm256_setr_epi8 (char e0, char e1, char e2, char e3, char e4, char e5, 
 AVX2NEON_ABI
 __m256i _mm256_set_epi16 (short e15, short e14, short e13, short e12, short e11, short e10, short e9, short e8, short e7, short e6, short e5, short e4, short e3, short e2, short e1, short e0)
 {
-#if defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     short lo_arr[8] = {e0,e1,e2,e3,e4,e5,e6,e7};
     short hi_arr[8] = {e8,e9,e10,e11,e12,e13,e14,e15};
     int16x8_t lo;
@@ -755,7 +755,7 @@ __m256i _mm256_set_epi16 (short e15, short e14, short e13, short e12, short e11,
 AVX2NEON_ABI
 __m256i _mm256_setr_epi16 (short e0, short e1, short e2, short e3, short e4, short e5, short e6, short e7, short e8, short e9, short e10, short e11, short e12, short e13, short e14, short e15)
 {
-#if defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
     short lo_arr[8] = {e0,e1,e2,e3,e4,e5,e6,e7};
     short hi_arr[8] = {e8,e9,e10,e11,e12,e13,e14,e15};
     int16x8_t lo;
@@ -870,7 +870,7 @@ double _mm256_permute4x64_pd_select(__m256d a, const int imm8)
         case 3:
             return vgetq_lane_f64(a.hi, 1);
     }
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     __builtin_unreachable();
 #else
     __assume(0);
@@ -952,7 +952,7 @@ __m256i _mm256_permute4x64_epi64 (const __m256i a, const int imm8)
     //
     // NOTE: We assume little endian here, as per the Windows ARM64 ABI.
 
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     uint8x16_t idx_lo = {
         // lo[0] bytes
         (uint8_t)(u64[0]+0), (uint8_t)(u64[0]+1), (uint8_t)(u64[0]+2), (uint8_t)(u64[0]+3),
@@ -1241,7 +1241,7 @@ void _mm256_maskstore_ps (float * mem_addr, __m256i mask, __m256 a)
     float32x4_t a_hi = a.hi;
 
     for (int i=0;i<4;i++) {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         if (mask_lo[i] & 0x80000000) mem_addr[i] = a_lo[i];
         if (mask_hi[i] & 0x80000000) mem_addr[i+4] = a_hi[i];
 #else
@@ -1278,7 +1278,7 @@ __m256i _mm256_blend_epi32 (__m256i a, __m256i b, const int imm8)
 
 }
 
-#if defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
 // This is required as sse2neon's implementation uses the type "uint16_t"
 // which is a narrowing covnersion that MSVC doesn't like, and produces noisy warnings.
 // However, we know this is constrained to 0-255 as per the docs, so can disable it.
@@ -1295,7 +1295,7 @@ __m256i _mm256_blend_epi16 (__m256i a, __m256i b, const int imm8)
     res.hi = _mm_blend_epi16(a.hi,b.hi,imm8);
     return res;
 }
-#if defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
 #pragma warning(pop)
 #endif
 
@@ -1308,7 +1308,7 @@ __m256i _mm256_i32gather_epi32 (int const* base_addr, __m256i vindex, const int 
     int32x4_t lo,hi;
     for (int i=0;i<4;i++)
     {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         lo[i] = *(int32_t *)((char *) base_addr + (vindex_lo[i]*scale));
         hi[i] = *(int32_t *)((char *) base_addr + (vindex_hi[i]*scale));
 #else
@@ -1334,7 +1334,7 @@ __m256i _mm256_mask_i32gather_epi32 (__m256i src, int const* base_addr, __m256i 
     lo = hi = _mm_setzero_si128();
     for (int i=0;i<4;i++)
     {
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         if (mask_lo[i] >> 31) lo[i] = *(int32_t *)((char *) base_addr + (vindex_lo[i]*scale));
         if (mask_hi[i] >> 31) hi[i] = *(int32_t *)((char *) base_addr + (vindex_hi[i]*scale));
 #else

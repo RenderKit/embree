@@ -45,7 +45,7 @@ namespace embree
     __forceinline explicit Vec3fa( const float a ) : m128(_mm_set1_ps(a)) {}
     __forceinline          Vec3fa( const float x, const float y, const float z) : m128(_mm_set_ps(0, z, y, x)) {}
 
-#if !defined(_M_ARM64) || defined(__clang__)
+#if !defined(EMBREE_ARM64_MSVC)
     __forceinline explicit Vec3fa( const __m128i a ) : m128(_mm_cvtepi32_ps(a)) {}
 #endif
 
@@ -64,7 +64,7 @@ namespace embree
     static __forceinline Vec3fa load( const void* const a ) {
 #if defined(EMBREE_ARM64)
         __m128 t = _mm_load_ps((float*)a);
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
         t[3] = 0.0f;
 #else
         t.n128_f32[3] = 0.0f;
@@ -260,7 +260,7 @@ namespace embree
 #if defined(EMBREE_ARM64)
   __forceinline float reduce_add(const Vec3fa& v) {
     float32x4_t t = v.m128;
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
     t[3] = 0.0f;
 #else
     t.n128_f32[3] = 0.0f;
@@ -271,7 +271,7 @@ namespace embree
   __forceinline float reduce_mul(const Vec3fa& v) { return v.x*v.y*v.z; }
   __forceinline float reduce_min(const Vec3fa& v) {
     float32x4_t t = v.m128;
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
       t[3] = t[2];
 #else
       t.n128_f32[3] = t.n128_f32[2];
@@ -280,7 +280,7 @@ namespace embree
   }
   __forceinline float reduce_max(const Vec3fa& v) {
     float32x4_t t = v.m128;
-#if !defined(_M_ARM64)
+#if !defined(EMBREE_ARM64_MSVC)
       t[3] = t[2];
 #else
       t.n128_f32[3] = t.n128_f32[2];
@@ -474,7 +474,7 @@ namespace embree
     __forceinline Vec3fx( const Vec3fa& other, const float    w1) {
 #if defined (__aarch64__)
       m128 = other.m128; m128[3] = w1;
-#elif defined(_M_ARM64)
+#elif defined(EMBREE_ARM64_MSVC)
       m128 = other.m128; m128.n128_f32[3] = w1;
 #elif defined (__SSE4_1__)
       m128 = _mm_insert_ps(other.m128, _mm_set_ss(w1),3 << 4);

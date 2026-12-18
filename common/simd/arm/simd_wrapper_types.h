@@ -7,7 +7,7 @@
 
 namespace embree
 {
-#if defined(_MSC_VER) && defined(_M_ARM64)
+#if defined(EMBREE_ARM64_MSVC)
   // On ARM64 MSVC, __m128 and __m128i are both aliased to __n128 in arm_neon.h,
   // causing C++ overload ambiguity (and silent, incorrect overload resolution)
   // whenever both an implicit "operator __m128()" and an implicit "operator
