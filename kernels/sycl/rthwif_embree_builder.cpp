@@ -8,6 +8,7 @@
 #include "rthwif_embree.h"
 #include "rthwif_embree_builder.h"
 #include "../common/scene.h"
+#include "../common/accelset.h"
 #include "../builders/primrefgen.h"
 #include "../level_zero/ze_wrapper.h"
 
@@ -41,7 +42,7 @@ namespace embree
       size_t rtstack_bytes = (64+maxBVHLevels*(64+32)+63)&-64;
       size_t num_rtstacks = 1<<17; // this is sufficiently large also for PVC
       size_t dispatchGlobalSize = 128+num_rtstacks*rtstack_bytes;
-      return dispatchGlobalSize;
+      return dispatchGlobalSize + 255;
     }
   };
 
@@ -57,7 +58,8 @@ namespace embree
     memset(dispatchGlobalsPtr, 0, dispatchGlobalSize);
 
     DispatchGlobals* dg = (DispatchGlobals*) dispatchGlobalsPtr;
-    dg->rtMemBasePtr = (uint64_t) dispatchGlobalsPtr + dispatchGlobalSize;
+    /* The extra allocation padding keeps the aligned stack base within the buffer. */
+    dg->rtMemBasePtr = ((uint64_t) dispatchGlobalsPtr + dispatchGlobalSize) & ~(uint64_t)255;
     dg->callStackHandlerKSP = 0;
     dg->asyncStackSize = 0;
     dg->numDSSRTStacks = 0;
@@ -268,7 +270,7 @@ namespace embree
     GEOMETRY_TYPE(ze_rtas_builder_geometry_type_ext_t type, size_t extraBytes = 0)
       : type(type), extraBytes(extraBytes) {}
     
-    ze_rtas_builder_geometry_type_ext_t type;
+    ze_rtas_builder_packed_geometry_type_ext_t type;
     size_t extraBytes;
   };
 
@@ -277,7 +279,10 @@ namespace embree
     switch (type.type) {
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES  : return sizeof(ze_rtas_builder_triangles_geometry_info_ext_t)+type.extraBytes;
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS      : return sizeof(ze_rtas_builder_quads_geometry_info_ext_t)+type.extraBytes;
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR: return sizeof(ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t)+type.extraBytes;
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR    : return sizeof(ze_rtas_builder_quads_motion_blur_geometry_info_ext_t)+type.extraBytes;
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL: return sizeof(ze_rtas_builder_procedural_geometry_info_ext_t)+type.extraBytes;
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR: return sizeof(ze_rtas_builder_procedural_motion_blur_geometry_info_ext_t);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_INSTANCE  : return sizeof(ze_rtas_builder_instance_geometry_info_ext_t)+type.extraBytes;
     default: assert(false); return 0;
     }
@@ -288,7 +293,10 @@ namespace embree
     switch (type.type) {
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES  : return alignof(ze_rtas_builder_triangles_geometry_info_ext_t);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS      : return alignof(ze_rtas_builder_quads_geometry_info_ext_t);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR: return alignof(ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR    : return alignof(ze_rtas_builder_quads_motion_blur_geometry_info_ext_t);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL: return alignof(ze_rtas_builder_procedural_geometry_info_ext_t);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR: return alignof(ze_rtas_builder_procedural_motion_blur_geometry_info_ext_t);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_INSTANCE  : return alignof(ze_rtas_builder_instance_geometry_info_ext_t);
     default: assert(false); return 0;
     }
@@ -342,27 +350,30 @@ namespace embree
     out->vertexStride = geom->vertices0.getStride();
   }
 
-  void getProceduralAABB(ze_rtas_geometry_aabbs_ext_cb_params_t* params)
+  static void getProceduralBounds(Geometry* geom, const BBox1f& time_range, uint32_t first,
+                                  uint32_t count, ze_rtas_aabb_ext_t* boundsOut)
   {
-    assert(params->stype == ZE_STRUCTURE_TYPE_RTAS_GEOMETRY_AABBS_EXT_CB_PARAMS);
-
-    BBox1f time_range = * (BBox1f*) params->pBuildUserPtr;
-    Geometry* geom = (Geometry*) params->pGeomUserPtr;
-    ze_rtas_aabb_ext_t* boundsOut = params->pBoundsOut;
-      
-    for (uint32_t i=0; i<params->primIDCount; i++)
+    for (uint32_t i=0; i<count; i++)
     {
-      const uint32_t primID = params->primID+i;
+      const uint32_t primID = first+i;
       PrimRef prim;
       range<size_t> r(primID);
       size_t k = 0;
       uint32_t geomID = 0;
 
       PrimInfo pinfo = empty;
-      if (geom->numTimeSegments() > 0)
-        pinfo = geom->createPrimRefArrayMB(&prim,time_range,r,k,geomID);
-      else
+      if (geom->numTimeSegments() > 0) {
+        // A zero-width motion interval is inactive and cannot be interpolated.
+        if (geom->time_range.lower < geom->time_range.upper) {
+          const BBox1f overlap = BBox1f::intersect(geom->time_range, time_range);
+          // A point intersection needs a nonzero interval for linear bounds.
+          const BBox1f& boundsRange = overlap.lower == overlap.upper ? geom->time_range : time_range;
+          pinfo = geom->createPrimRefArrayMB(&prim,boundsRange,r,k,geomID);
+        }
+      }
+      else {
         pinfo = geom->createPrimRefArray(&prim,r,k,geomID);
+      }
 
       /* invalid primitive */
       if (pinfo.size() == 0) {
@@ -384,19 +395,106 @@ namespace embree
         boundsOut[i].upper.z = bounds.upper.z;
       }
     }
-  };
+  }
+
+  void getProceduralAABB(ze_rtas_geometry_aabbs_ext_cb_params_t* params)
+  {
+    assert(params->stype == ZE_STRUCTURE_TYPE_RTAS_GEOMETRY_AABBS_EXT_CB_PARAMS);
+    getProceduralBounds(static_cast<Geometry*>(params->pGeomUserPtr),
+                        *static_cast<const BBox1f*>(params->pBuildUserPtr),
+                        params->primID, params->primIDCount, params->pBoundsOut);
+  }
+
+  ze_result_t getProceduralMotionAABB(ze_rtas_geometry_motion_blur_aabbs_ext_cb_params_t* params)
+  {
+    if (params->stype != ZE_STRUCTURE_TYPE_RTAS_GEOMETRY_MOTION_BLUR_AABBS_EXT_CB_PARAMS ||
+        params->pNext || !params->pBoundsOut) {
+      return ZE_RESULT_ERROR_INVALID_ARGUMENT;
+    }
+    auto* geom = static_cast<Geometry*>(params->pGeomUserPtr);
+    if (!geom || params->keyframeStart > geom->numTimeSteps ||
+        params->keyframeCount > geom->numTimeSteps - params->keyframeStart) {
+      return ZE_RESULT_ERROR_INVALID_ARGUMENT;
+    }
+    const uint32_t last = uint32_t(geom->numTimeSteps - 1);
+    auto keyTime = [&](uint32_t i) {
+      if (i == 0) {
+        return geom->time_range.lower;
+      }
+      if (i == last) {
+        return geom->time_range.upper;
+      }
+      return float(double(geom->time_range.lower) +
+                   (double(geom->time_range.upper) - geom->time_range.lower) * i / last);
+    };
+    for (uint32_t p = 0; p < params->primIDCount; ++p) {
+      ze_rtas_aabb_ext_t swept;
+      getProceduralBounds(geom, geom->time_range, params->primID + p, 1, &swept);
+      for (uint32_t k = 0; k < params->keyframeCount; ++k) {
+        params->pBoundsOut[k * params->primIDCount + p] = swept;
+      }
+      if (swept.lower.x != float(pos_inf) && geom->getType() == Geometry::GTY_USER_GEOMETRY) {
+        const auto* user = static_cast<const AccelSet*>(geom);
+        for (uint32_t k = 0; k < params->keyframeCount; ++k) {
+          const BBox3fa b = user->bounds(params->primID + p, params->keyframeStart + k);
+          params->pBoundsOut[k * params->primIDCount + p] =
+            {{b.lower.x,b.lower.y,b.lower.z},{b.upper.x,b.upper.y,b.upper.z}};
+        }
+        continue;
+      }
+      const bool quaternionInstance =
+        (geom->getTypeMask() & Geometry::MTY_INSTANCE) &&
+        geom->gsubtype == AccelSet::GTY_SUBTYPE_INSTANCE_QUATERNION;
+      if (swept.lower.x == float(pos_inf) ||
+          (!(geom->getTypeMask() & Geometry::MTY_CURVES) && !quaternionInstance) ||
+          !params->keyframeCount) {
+        continue;
+      }
+      const uint32_t first = params->keyframeStart;
+      const uint32_t end = first + params->keyframeCount;
+      for (uint32_t k = 0; k < params->keyframeCount; ++k) {
+        auto& b = params->pBoundsOut[k * params->primIDCount + p];
+        b = {{pos_inf,pos_inf,pos_inf},{neg_inf,neg_inf,neg_inf}};
+      }
+      // Merge the endpoints of both adjacent segments into each shared keyframe.
+      for (uint32_t segment = first ? first - 1 : 0; segment < std::min(last, end); ++segment) {
+        const LBBox3fa bounds = geom->vlinearBounds(params->primID + p,
+                                                   BBox1f(keyTime(segment), keyTime(segment + 1)));
+        const BBox3fa endpoints[2] = {bounds.bounds0, bounds.bounds1};
+        for (uint32_t e = 0; e < 2; ++e) {
+          const uint32_t frame = segment + e;
+          if (frame < first || frame >= end) {
+            continue;
+          }
+          auto& dst = params->pBoundsOut[(frame - first) * params->primIDCount + p];
+          const BBox3fa& b = endpoints[e];
+          dst.lower.x = std::min(dst.lower.x, b.lower.x);
+          dst.lower.y = std::min(dst.lower.y, b.lower.y);
+          dst.lower.z = std::min(dst.lower.z, b.lower.z);
+          dst.upper.x = std::max(dst.upper.x, b.upper.x);
+          dst.upper.y = std::max(dst.upper.y, b.upper.y);
+          dst.upper.z = std::max(dst.upper.z, b.upper.z);
+        }
+      }
+    }
+    return ZE_RESULT_SUCCESS;
+  }
+
+  static uint32_t proceduralPrimitiveCount(const Geometry* geom)
+  {
+    if (auto* mesh = dynamic_cast<const GridMesh*>(geom)) {
+      return mesh->getNumTotalQuads();
+    }
+    return geom->size();
+  }
 
   void createGeometryDescProcedural(ze_rtas_builder_procedural_geometry_info_ext_t* out, Scene* scene, Geometry* geom)
   {
-    uint32_t numPrimitives = geom->size();
-    if (GridMesh* mesh = dynamic_cast<GridMesh*>(geom))
-      numPrimitives = mesh->getNumTotalQuads(); // FIXME: slow
-    
     memset(out,0,sizeof(ze_rtas_builder_procedural_geometry_info_ext_t));
     out->geometryType = ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL;
     out->geometryFlags = 0;
     out->geometryMask = mask32_to_mask8(geom->mask);
-    out->primCount = numPrimitives;
+    out->primCount = proceduralPrimitiveCount(geom);
     out->pfnGetBoundsCb = getProceduralAABB;
     out->pGeomUserPtr = geom;
   }
@@ -431,12 +529,76 @@ namespace embree
     out->pAccelerationStructure = dynamic_cast<Scene*>(geom->object)->accelBuffer.getAccelBufferDeviceData(0);
   }
 
+  void createGeometryDescMBlur(char* out, Scene* scene, TriangleMesh* geom, size_t numTimeSteps)
+  {
+    ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t* mout = (ze_rtas_builder_triangles_motion_blur_geometry_info_ext_t*)out;
+    memset(out,0,sizeof(*mout)+numTimeSteps*sizeof(void*));
+    mout->geometryType = ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR;
+    mout->geometryFlags = getGeometryFlags(scene,geom);
+    mout->geometryMask = mask32_to_mask8(geom->mask);
+    mout->triangleFormat = ZE_RTAS_BUILDER_INPUT_DATA_FORMAT_EXT_TRIANGLE_INDICES_UINT32;
+    mout->vertexFormat = ZE_RTAS_BUILDER_INPUT_DATA_FORMAT_EXT_FLOAT3;
+    mout->pTriangleBuffer = (ze_rtas_triangle_indices_uint32_ext_t*) geom->triangles.getPtr();
+    mout->triangleCount = geom->triangles.size();
+    mout->triangleStride = geom->triangles.getStride();
+    mout->vertexCount = geom->vertices0.size();
+    mout->vertexStride = geom->vertices0.getStride();
+    mout->keyframeCount = geom->numTimeSteps;
+    mout->timeStart = geom->time_range.lower;
+    mout->timeEnd = geom->time_range.upper;
+    const void** vbs = (const void**) (mout+1);
+    for (size_t i=0; i<numTimeSteps; i++) {
+      vbs[i] = geom->vertices[i].getPtr();
+    }
+    mout->ppVertexBuffers = vbs;
+  }
+
+  void createGeometryDescMBlur(char* out, Scene* scene, QuadMesh* geom, size_t numTimeSteps)
+  {
+    ze_rtas_builder_quads_motion_blur_geometry_info_ext_t* mout = (ze_rtas_builder_quads_motion_blur_geometry_info_ext_t*)out;
+    memset(out,0,sizeof(*mout)+numTimeSteps*sizeof(void*));
+    mout->geometryType = ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR;
+    mout->geometryFlags = getGeometryFlags(scene,geom);
+    mout->geometryMask = mask32_to_mask8(geom->mask);
+    mout->quadFormat = ZE_RTAS_BUILDER_INPUT_DATA_FORMAT_EXT_QUAD_INDICES_UINT32;
+    mout->vertexFormat = ZE_RTAS_BUILDER_INPUT_DATA_FORMAT_EXT_FLOAT3;
+    mout->pQuadBuffer = (ze_rtas_quad_indices_uint32_ext_t*) geom->quads.getPtr();
+    mout->quadCount = geom->quads.size();
+    mout->quadStride = geom->quads.getStride();
+    mout->vertexCount = geom->vertices0.size();
+    mout->vertexStride = geom->vertices0.getStride();
+    mout->keyframeCount = geom->numTimeSteps;
+    mout->timeStart = geom->time_range.lower;
+    mout->timeEnd = geom->time_range.upper;
+    const void** vbs = (const void**) (mout+1);
+    for (size_t i=0; i<numTimeSteps; i++) {
+      vbs[i] = geom->vertices[i].getPtr();
+    }
+    mout->ppVertexBuffers = vbs;
+  }
+
   void createGeometryDesc(char* out, Scene* scene, Geometry* geom, GEOMETRY_TYPE type)
   {
     switch (type.type) {
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES  : return createGeometryDesc((ze_rtas_builder_triangles_geometry_info_ext_t*)out,scene,dynamic_cast<TriangleMesh*>(geom));
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS      : return createGeometryDesc((ze_rtas_builder_quads_geometry_info_ext_t*)out,scene,dynamic_cast<QuadMesh*>(geom));
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR: return createGeometryDescMBlur(out,scene,dynamic_cast<TriangleMesh*>(geom),geom->numTimeSteps);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR    : return createGeometryDescMBlur(out,scene,dynamic_cast<QuadMesh*>(geom),geom->numTimeSteps);
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL: return createGeometryDescProcedural((ze_rtas_builder_procedural_geometry_info_ext_t*)out,scene,geom);
+    case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR: {
+      auto* desc = reinterpret_cast<ze_rtas_builder_procedural_motion_blur_geometry_info_ext_t*>(out);
+      *desc = {};
+      desc->geometryType = ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR;
+      desc->geometryFlags = ZE_RTAS_BUILDER_GEOMETRY_EXT_FLAG_NON_OPAQUE;
+      desc->geometryMask = mask32_to_mask8(geom->mask);
+      desc->primCount = proceduralPrimitiveCount(geom);
+      desc->pfnGetBoundsCb = getProceduralMotionAABB;
+      desc->pGeomUserPtr = geom;
+      desc->keyframeCount = geom->numTimeSteps;
+      desc->timeStart = geom->time_range.lower;
+      desc->timeEnd = geom->time_range.upper;
+      return;
+    }
     case ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_INSTANCE:
       if (type.extraBytes) return createGeometryDesc((GEOMETRY_INSTANCE_DESC*)out,scene,dynamic_cast<Instance*>(geom));
       else                 return createGeometryDesc((ze_rtas_builder_instance_geometry_info_ext_t*)out,scene,dynamic_cast<Instance*>(geom));
@@ -467,7 +629,7 @@ namespace embree
     return result;
   }  
 
-  std::tuple<BBox3f, size_t> rthwifBuild(Scene* scene, AccelBufferData& accel)
+  std::tuple<BBox3f, size_t, bool> rthwifBuild(Scene* scene, AccelBufferData& accel)
   {
     DeviceGPU* gpuDevice = dynamic_cast<DeviceGPU*>(scene->device);
     if (gpuDevice == nullptr) throw std::runtime_error("internal error");
@@ -479,21 +641,69 @@ namespace embree
     ze_device_handle_t hDevice = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(device);
     sycl::platform platform = device.get_platform();
     ze_driver_handle_t hDriver = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(platform);
-    
-    /* create L0 builder object */
-    ze_rtas_builder_ext_desc_t builderDesc = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_DESC, nullptr, ZE_RTAS_BUILDER_EXT_VERSION_CURRENT };
-    ze_rtas_builder_ext_handle_t hBuilder = nullptr;
-    ze_result_t err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+
+    ze_rtas_device_ext_properties_t rtasProp = { ZE_STRUCTURE_TYPE_RTAS_DEVICE_EXT_PROPERTIES };
+    ze_device_properties_t devProp = { ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES, &rtasProp };
+    ze_result_t err = ZeWrapper::zeDeviceGetProperties(hDevice, &devProp);
     if (err != ZE_RESULT_SUCCESS)
-      throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder creation failed");
-    
+      throw_RTCError(RTC_ERROR_UNKNOWN, "zeDeviceGetProperties properties failed");
+
+    bool hasMovingGeometry = false;
+    for (size_t geomID = 0; geomID < scene->size(); ++geomID) {
+      Geometry* geom = scene->get(geomID);
+      if (geom && geom->numTimeSteps > 1) {
+        hasMovingGeometry = true;
+        break;
+      }
+    }
+
+    // Assume RTAS format 3 or later guarantees hardware motion blur.
+    bool hardwareMotion = hasMovingGeometry &&
+      rtasProp.rtasFormat >= static_cast<ze_rtas_format_ext_t>(3);
+
+    bool instancedMotionBlur = false;
     auto getType = [&](unsigned int geomID) -> GEOMETRY_TYPE
     {
-      /* no HW support for MB yet */
-      if (scene->get(geomID)->numTimeSegments() > 0)
-        return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL;
+      /* Motion vertex-buffer pointers are appended after the public descriptor. */
+      Geometry* geom = scene->get(geomID);
+      if (geom->getType() == Geometry::GTY_INSTANCE_CHEAP ||
+          geom->getType() == Geometry::GTY_INSTANCE_EXPENSIVE) {
+        Scene* object = (Scene*) ((Instance*)geom)->object;
+        instancedMotionBlur |= object->accelBuffer.hasMotionBlur();
+      }
+      if (hardwareMotion && geom->numTimeSteps > 1)
+      {
+        switch (geom->getType()) {
+        case Geometry::GTY_TRIANGLE_MESH:
+          return GEOMETRY_TYPE(ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR, geom->numTimeSteps*sizeof(void*));
+        case Geometry::GTY_QUAD_MESH:
+          return GEOMETRY_TYPE(ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR, geom->numTimeSteps*sizeof(void*));
+        case Geometry::GTY_INSTANCE_CHEAP:
+        case Geometry::GTY_INSTANCE_EXPENSIVE:
+          if (geom->gsubtype == AccelSet::GTY_SUBTYPE_INSTANCE_QUATERNION &&
+              std::isfinite(geom->time_range.lower) && std::isfinite(geom->time_range.upper) &&
+              geom->time_range.lower <= geom->time_range.upper) {
+            return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR;
+          }
+          break;
+        case Geometry::GTY_INSTANCE_ARRAY:
+          break;
+        default:
+          if (geom->getType() != Geometry::GTY_SUBDIV_MESH &&
+              std::isfinite(geom->time_range.lower) && std::isfinite(geom->time_range.upper) &&
+              geom->time_range.lower <= geom->time_range.upper) {
+            return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR;
+          }
+          break;
+        }
+      }
 
-      switch (scene->get(geomID)->getType()) {
+      /* no HW support for remaining MB geometry types yet */
+      if (geom->numTimeSegments() > 0) {
+        return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL;
+      }
+
+      switch (geom->getType()) {
       case Geometry::GTY_FLAT_LINEAR_CURVE    : return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL; break;
       case Geometry::GTY_ROUND_LINEAR_CURVE   : return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL; break;
       case Geometry::GTY_ORIENTED_LINEAR_CURVE: return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL; break;
@@ -532,6 +742,9 @@ namespace embree
       case Geometry::GTY_INSTANCE_EXPENSIVE: {
         Instance* instance = scene->get<Instance>(geomID);
         Scene* instanced_scene = (Scene*)instance->object;
+        if (instanced_scene->accelBuffer.hasMotionBlur()) {
+          return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL;
+        }
         if (instanced_scene->hasMotionBlur()) return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL; // we need to handle instances in procedural mode if instanced scene has motion blur
         if (instance->mask & 0xFFFFFF80) return ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL; // we need to handle instances in procedural mode if high mask bits are set
         else if (instance->gsubtype == AccelSet::GTY_SUBTYPE_INSTANCE_QUATERNION)
@@ -554,49 +767,79 @@ namespace embree
     }
     assert(maxTimeSegments > 0);
 
-    /* calculate size of geometry descriptor buffer */
-    size_t totalBytes = 0;
-    for (size_t geomID=0; geomID<scene->size(); geomID++)
-    {
+    bool hasNativeMotion = false;
+    for (size_t geomID=0; geomID<scene->size(); geomID++) {
       Geometry* geom = scene->get(geomID);
-      if (geom == nullptr) continue;
-      
-      const GEOMETRY_TYPE type = getType(geomID);
-      align(totalBytes,alignof_RTHWIF_GEOMETRY(type));
-      totalBytes += sizeof_RTHWIF_GEOMETRY(type);
-    }
+      if (geom == nullptr || geom->numTimeSteps <= 1) {
+        continue;
+      }
 
-    /* fill geomdesc buffers */
+      const auto type = getType(geomID).type;
+      if (type != ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_TRIANGLES_MOTION_BLUR &&
+          type != ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_QUADS_MOTION_BLUR &&
+          type != ZE_RTAS_BUILDER_GEOMETRY_TYPE_EXT_PROCEDURAL_MOTION_BLUR) {
+        continue;
+      }
+      const BBox1f geometryRange(geom->time_range.lower, geom->time_range.upper);
+      if (!std::isfinite(geometryRange.lower) || !std::isfinite(geometryRange.upper) ||
+          geometryRange.lower > geometryRange.upper) {
+        throw_RTCError(RTC_ERROR_INVALID_ARGUMENT, "hardware motion blur requires a finite nondecreasing time range");
+      }
+
+      hasNativeMotion = true;
+    }
+    ze_rtas_builder_ext_desc_t builderDesc = {
+      ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_DESC, nullptr,
+      hasNativeMotion ? ZE_RTAS_BUILDER_EXT_VERSION_1_1 : ZE_RTAS_BUILDER_EXT_VERSION_CURRENT
+    };
+    ze_rtas_builder_ext_handle_t hBuilder = nullptr;
+    err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+    if (hasNativeMotion &&
+        (err == ZE_RESULT_ERROR_INVALID_ENUMERATION ||
+         err == ZE_RESULT_ERROR_UNSUPPORTED_ENUMERATION ||
+         err == ZE_RESULT_ERROR_UNSUPPORTED_FEATURE)) {
+      hardwareMotion = false;
+      hasNativeMotion = false;
+      builderDesc.builderVersion = ZE_RTAS_BUILDER_EXT_VERSION_CURRENT;
+      err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+    }
+    if (err != ZE_RESULT_SUCCESS)
+      throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder creation failed");
+
     mvector<ze_rtas_builder_geometry_info_ext_t*> geomDescr(scene->device, scene->size());
-    mvector<char> geomDescrData(scene->device,totalBytes);
+    mvector<char> geomDescrData(scene->device, 0);
+    auto fillGeometryDescs = [&] {
+      size_t totalBytes = 0;
+      for (size_t geomID=0; geomID<scene->size(); geomID++)
+      {
+        Geometry* geom = scene->get(geomID);
+        if (geom == nullptr) continue;
 
-    size_t offset = 0;
-    for (size_t geomID=0; geomID<scene->size(); geomID++)
-    {
-      geomDescr[geomID] = nullptr;     
-      Geometry* geom = scene->get(geomID);
-      if (geom == nullptr) continue;
-      
-      const GEOMETRY_TYPE type = getType(geomID);
-      align(offset,alignof_RTHWIF_GEOMETRY(type));
-      createGeometryDesc(&geomDescrData[offset],scene,scene->get(geomID),type);
-      geomDescr[geomID] = (ze_rtas_builder_geometry_info_ext_t*) &geomDescrData[offset];
-      offset += sizeof_RTHWIF_GEOMETRY(type);
-      assert(offset <= geomDescrData.size());
-    }
+        const GEOMETRY_TYPE type = getType(geomID);
+        align(totalBytes,alignof_RTHWIF_GEOMETRY(type));
+        totalBytes += sizeof_RTHWIF_GEOMETRY(type);
+      }
 
-    ze_rtas_parallel_operation_ext_handle_t parallelOperation = nullptr;
-    err = ZeWrapper::zeRTASParallelOperationCreateExt(hDriver, &parallelOperation);
-    if (err != ZE_RESULT_SUCCESS)
-      throw_RTCError(RTC_ERROR_UNKNOWN, "parallel operation creation failed");
+      geomDescrData.resize(totalBytes);
+      size_t offset = 0;
+      for (size_t geomID=0; geomID<scene->size(); geomID++)
+      {
+        geomDescr[geomID] = nullptr;
+        Geometry* geom = scene->get(geomID);
+        if (geom == nullptr) continue;
 
-    ze_rtas_device_ext_properties_t rtasProp = { ZE_STRUCTURE_TYPE_RTAS_DEVICE_EXT_PROPERTIES };
-    ze_device_properties_t devProp = { ZE_STRUCTURE_TYPE_DEVICE_PROPERTIES, &rtasProp };
-    err = ZeWrapper::zeDeviceGetProperties(hDevice, &devProp );
-    if (err != ZE_RESULT_SUCCESS)
-      throw_RTCError(RTC_ERROR_UNKNOWN, "zeDeviceGetProperties properties failed");
+        const GEOMETRY_TYPE type = getType(geomID);
+        align(offset,alignof_RTHWIF_GEOMETRY(type));
+        createGeometryDesc(&geomDescrData[offset],scene,geom,type);
+        geomDescr[geomID] = (ze_rtas_builder_geometry_info_ext_t*) &geomDescrData[offset];
+        offset += sizeof_RTHWIF_GEOMETRY(type);
+        assert(offset <= geomDescrData.size());
+      }
+    };
+    fillGeometryDescs();
 
     /* estimate static accel size */
+    BBox1f mblur_time_range(0,1);
     BBox1f time_range(0,1);
     ze_rtas_aabb_ext_t bounds;
     ze_rtas_builder_build_op_ext_desc_t args;
@@ -609,17 +852,39 @@ namespace embree
     args.ppGeometries = (const ze_rtas_builder_geometry_info_ext_t**) geomDescr.data();
     args.numGeometries = geomDescr.size();
 
-     /* just for debugging purposes */
 #if defined(EMBREE_SYCL_ALLOC_DISPATCH_GLOBALS)
     ze_rtas_builder_build_op_debug_exp_desc_t buildOpDebug = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_BUILD_OP_DEBUG_EXP_DESC };
-    buildOpDebug.dispatchGlobalsPtr = dynamic_cast<DeviceGPU*>(scene->device)->dispatchGlobalsPtr;
+    buildOpDebug.dispatchGlobalsPtr = gpuDevice->dispatchGlobalsPtr;
     args.pNext = &buildOpDebug;
 #endif
     
     ze_rtas_builder_ext_properties_t sizeTotal = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_PROPERTIES };
     err = ZeWrapper::zeRTASBuilderGetBuildPropertiesExt(hBuilder,&args,&sizeTotal);
+    if (hasNativeMotion && err == ZE_RESULT_ERROR_UNSUPPORTED_FEATURE) {
+      err = ZeWrapper::zeRTASBuilderDestroyExt(hBuilder);
+      if (err != ZE_RESULT_SUCCESS)
+        throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder destruction failed");
+      hardwareMotion = false;
+      hasNativeMotion = false;
+      fillGeometryDescs();
+      builderDesc.builderVersion = ZE_RTAS_BUILDER_EXT_VERSION_CURRENT;
+      hBuilder = nullptr;
+      err = ZeWrapper::zeRTASBuilderCreateExt(hDriver, &builderDesc, &hBuilder);
+      if (err != ZE_RESULT_SUCCESS)
+        throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder creation failed");
+      args.ppGeometries = (const ze_rtas_builder_geometry_info_ext_t**) geomDescr.data();
+      sizeTotal = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_PROPERTIES };
+      err = ZeWrapper::zeRTASBuilderGetBuildPropertiesExt(hBuilder,&args,&sizeTotal);
+    }
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN,"BVH size estimate failed");
+
+    const bool singleMotionAccel = hasNativeMotion || instancedMotionBlur;
+    ze_rtas_parallel_operation_ext_handle_t parallelOperation = nullptr;
+    err = ZeWrapper::zeRTASParallelOperationCreateExt(hDriver, &parallelOperation);
+    if (err != ZE_RESULT_SUCCESS) {
+      throw_RTCError(RTC_ERROR_UNKNOWN, "parallel operation creation failed");
+    }
 
     /* allocate scratch buffer */
     mvector<char> scratchBuffer(scene->device,sizeTotal.scratchBufferSizeBytes);
@@ -628,18 +893,16 @@ namespace embree
     BBox3f fullBounds = empty;
     while (true)
     {
-      /* estimate size of all mblur BVHs */
-      ze_rtas_builder_ext_properties_t size = { ZE_STRUCTURE_TYPE_RTAS_BUILDER_EXT_PROPERTIES };
-      size.rtasBufferSizeBytesExpected  = maxTimeSegments*sizeTotal.rtasBufferSizeBytesExpected;
-      size.rtasBufferSizeBytesMaxRequired = maxTimeSegments*sizeTotal.rtasBufferSizeBytesMaxRequired;
-      size_t bytes = size.rtasBufferSizeBytesExpected;
+      const uint32_t numBuilds = singleMotionAccel ? 1 : maxTimeSegments;
+      const size_t bytes = numBuilds*sizeTotal.rtasBufferSizeBytesExpected;
 
       /* allocate BVH data */
       if (accel.size() < bytes) accel.resize(bytes);
       memset(accel.data(),0,accel.size()); // FIXME: not required
 
-      /* build BVH for each time segment */
-      for (uint32_t i=0; i<maxTimeSegments; i++)
+      /* build BVH for each time segment (a single build through the
+       * hardware mblur path when the scene emits mblur geometry) */
+      for (uint32_t i=0; i<numBuilds; i++)
       {
         const float t0 = float(i+0)/float(maxTimeSegments);
         const float t1 = float(i+1)/float(maxTimeSegments);
@@ -653,7 +916,8 @@ namespace embree
                                         scratchBuffer.data(),scratchBuffer.size(),
                                         accelBuffer, accelBufferBytes,
                                         parallelOperation,
-                                        &time_range, &bounds, nullptr);
+                                        singleMotionAccel ? (void*) &mblur_time_range : (void*) &time_range,
+                                        &bounds, nullptr);
         if (parallelOperation)
         {
           assert(err == ZE_RESULT_EXT_RTAS_BUILD_DEFERRED);
@@ -695,7 +959,7 @@ namespace embree
     if (err != ZE_RESULT_SUCCESS)
       throw_RTCError(RTC_ERROR_UNKNOWN, "ze_rtas_builder destruction failed");
 
-    return std::tie(fullBounds, sizeTotal.rtasBufferSizeBytesExpected);
+    return std::make_tuple(fullBounds, sizeTotal.rtasBufferSizeBytesExpected, singleMotionAccel);
   }
 
   AccelBuffer::AccelBuffer(Device *device) : device(device)
@@ -721,9 +985,10 @@ namespace embree
 
   void AccelBuffer::build(Scene *scene)
   {
-    auto [aabb, stride] = rthwifBuild(scene, getAccelBufferData());
+    auto [aabb, stride, mblur] = rthwifBuild(scene, getAccelBufferData());
     hwaccel_stride = stride;
     hwaccel_bounds = aabb;
+    hardwareMotionBlur = mblur;
   }
 
   sycl::event AccelBuffer::commit(sycl::queue queue)

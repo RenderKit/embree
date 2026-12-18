@@ -43,6 +43,7 @@ enum intel_hit_type_t
 enum intel_raytracing_ext_flag_t
 {
   intel_raytracing_ext_flag_ray_query   = 1 << 0,        // true if ray queries are supported
+  intel_raytracing_ext_flag_motion_blur = 1 << 1,
 };
 
 // opaque types
@@ -97,6 +98,19 @@ struct intel_ray_desc_t
   intel_ray_flags_t flags;
 };
 
+// Motion-blur extension: same as intel_ray_desc_t with an added shutter time
+// in the common normalized shutter domain [0,1].
+struct intel_ray_mblur_desc_t
+{
+  intel_float3 origin;
+  intel_float3 direction;
+  float tmin;
+  float tmax;
+  unsigned int mask;
+  intel_ray_flags_t flags;
+  float time;
+};
+
 // if traversal returns one can test if a triangle or procedural is hit
 enum intel_candidate_type_t
 {
@@ -120,6 +134,17 @@ SYCL_EXTERNAL extern "C" intel_ray_query_t intel_ray_query_init(
 SYCL_EXTERNAL extern "C" void intel_ray_query_forward_ray(
   intel_ray_query_t query,
   intel_ray_desc_t ray,
+  intel_raytracing_acceleration_structure_t accel
+);
+
+SYCL_EXTERNAL extern "C" intel_ray_query_t intel_ray_query_init_mblur(
+  intel_ray_mblur_desc_t ray,
+  intel_raytracing_acceleration_structure_t accel
+);
+
+SYCL_EXTERNAL extern "C" void intel_ray_query_forward_ray_mblur(
+  intel_ray_query_t query,
+  intel_ray_mblur_desc_t ray,
   intel_raytracing_acceleration_structure_t accel
 );
 
@@ -162,6 +187,7 @@ SYCL_EXTERNAL extern "C" intel_float4x3 intel_get_hit_object_to_world( intel_ray
 
 // fetch triangle vertices for a hit
 SYCL_EXTERNAL extern "C" void intel_get_hit_triangle_vertices( intel_ray_query_t query, intel_float3 vertices_out[3], intel_hit_type_t hit_type );
+SYCL_EXTERNAL extern "C" void intel_get_hit_triangle_vertices_mblur( intel_ray_query_t query, intel_float3 vertices_out[3], intel_hit_type_t hit_type, float time );
 
 // Read ray-data. This is used to read transformed rays produced by HW instancing pipeline
 // during any-hit or intersection shader execution.
@@ -197,6 +223,9 @@ inline void intel_ray_query_forward_ray(
   intel_ray_desc_t ray,
   intel_raytracing_acceleration_structure_t accel
 ) {}
+
+inline intel_ray_query_t intel_ray_query_init_mblur( intel_ray_mblur_desc_t ray, intel_raytracing_acceleration_structure_t accel ) { return NULL; }
+inline void intel_ray_query_forward_ray_mblur( intel_ray_query_t query, intel_ray_mblur_desc_t ray, intel_raytracing_acceleration_structure_t accel ) {}
 
 // commit the potential hit
 inline void intel_ray_query_commit_potential_hit(
@@ -237,6 +266,7 @@ inline intel_float4x3 intel_get_hit_object_to_world( intel_ray_query_t query, in
 
 // fetch triangle vertices for a hit
 inline void intel_get_hit_triangle_vertices( intel_ray_query_t query, intel_float3 vertices_out[3], intel_hit_type_t hit_type ) {}
+inline void intel_get_hit_triangle_vertices_mblur( intel_ray_query_t query, intel_float3 vertices_out[3], intel_hit_type_t hit_type, float time ) {}
 
 // Read ray-data. This is used to read transformed rays produced by HW instancing pipeline
 // during any-hit or intersection shader execution.

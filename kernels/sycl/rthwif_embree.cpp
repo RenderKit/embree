@@ -123,16 +123,56 @@ struct Scenes {
 void use_rthwif_embree() {
 }
 
-__forceinline Vec3f intel_get_hit_triangle_normal(intel_ray_query_t& query, intel_hit_type_t hit_type)
+__forceinline intel_ray_mblur_desc_t make_mblur_raydesc(const intel_ray_desc_t& ray, float time)
 {
-  intel_float3 v[3]; intel_get_hit_triangle_vertices(query, v, hit_type);
+  intel_ray_mblur_desc_t result;
+  result.origin = ray.origin;
+  result.direction = ray.direction;
+  result.tmin = ray.tmin;
+  result.tmax = ray.tmax;
+  result.mask = ray.mask;
+  result.flags = ray.flags;
+  result.time = time;
+  return result;
+}
+
+__forceinline void forward_ray_to_scene(intel_ray_query_t& query, const intel_ray_desc_t& raydesc,
+                                       Scene* scene, float time, const RTCFeatureFlags feature_mask)
+{
+  uint32_t bvh_id = 0;
+  const bool mblur_build = (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) && scene->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
+  if (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
+    time = clamp(time,0.0f,1.0f);
+    if (!mblur_build) {
+      uint32_t numTimeSegments = scene->getMaxTimeSegments();
+      bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
+    }
+  }
+
+  intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) scene->accelBuffer.getHWAccel(bvh_id);
+  if (mblur_build) {
+    intel_ray_query_forward_ray_mblur(query, make_mblur_raydesc(raydesc, time), hwaccel_ptr);
+  } else {
+    intel_ray_query_forward_ray(query, raydesc, hwaccel_ptr);
+  }
+}
+
+__forceinline Vec3f intel_get_hit_triangle_normal(intel_ray_query_t& query, intel_hit_type_t hit_type, float time, const RTCFeatureFlags feature_mask)
+{
+  intel_float3 v[3];
+  if ((intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur) && feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
+    intel_get_hit_triangle_vertices_mblur(query, v, hit_type, clamp(time,0.0f,1.0f));
+  } else {
+    intel_get_hit_triangle_vertices(query, v, hit_type);
+  }
   const Vec3f v0(v[0].x, v[0].y, v[0].z);
   const Vec3f v1(v[1].x, v[1].y, v[1].z);
   const Vec3f v2(v[2].x, v[2].y, v[2].z);
   return cross(v1-v0, v2-v0);
 }
 
-__forceinline bool intersect_user_geometry(intel_ray_query_t& query, RayHit& ray, UserGeometry* geom, Scenes& scenes, sycl::private_ptr<RayQueryContext> context, uint32_t geomID, uint32_t primID)
+__forceinline bool intersect_user_geometry(intel_ray_query_t& query, RayHit& ray, UserGeometry* geom, Scenes& scenes, sycl::private_ptr<RayQueryContext> context, uint32_t geomID, uint32_t primID, const RTCFeatureFlags feature_mask)
 {
   /* perform ray mask test */
 #if defined(EMBREE_RAY_MASK)
@@ -168,13 +208,11 @@ __forceinline bool intersect_user_geometry(intel_ray_query_t& query, RayHit& ray
   raydesc.flags |= intel_ray_flags_cull_back_facing_triangles;
 #endif
 
-  intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) scene->accelBuffer.getHWAccel(0);
-
-  intel_ray_query_forward_ray(query, raydesc, hwaccel_ptr);
+  forward_ray_to_scene(query, raydesc, scene, (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) ? ray.time() : 0.0f, feature_mask);
   return false;
 }
 
-__forceinline bool intersect_user_geometry(intel_ray_query_t& query, Ray& ray, UserGeometry* geom, Scenes& scenes, sycl::private_ptr<RayQueryContext> context, uint32_t geomID, uint32_t primID)
+__forceinline bool intersect_user_geometry(intel_ray_query_t& query, Ray& ray, UserGeometry* geom, Scenes& scenes, sycl::private_ptr<RayQueryContext> context, uint32_t geomID, uint32_t primID, const RTCFeatureFlags feature_mask)
 {
   /* perform ray mask test */
 #if defined(EMBREE_RAY_MASK)
@@ -207,9 +245,7 @@ __forceinline bool intersect_user_geometry(intel_ray_query_t& query, Ray& ray, U
   raydesc.flags |= intel_ray_flags_cull_back_facing_triangles;
 #endif
 
-  intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) scene->accelBuffer.getHWAccel(0);
-
-  intel_ray_query_forward_ray(query, raydesc, hwaccel_ptr);
+  forward_ray_to_scene(query, raydesc, scene, (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) ? ray.time() : 0.0f, feature_mask);
   return false;
 }
 
@@ -268,16 +304,7 @@ __forceinline bool intersect_instance(intel_ray_query_t& query, RayHit& ray, Geo
   raydesc.flags |= intel_ray_flags_cull_back_facing_triangles;
 #endif
 
-  uint32_t bvh_id = 0;
-  if (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
-    float time = clamp(ray.time(),0.0f,1.0f);
-    uint32_t numTimeSegments = object->getMaxTimeSegments();
-    bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
-  }
-
-  intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) object->accelBuffer.getHWAccel(bvh_id);
-  
-  intel_ray_query_forward_ray(query, raydesc, hwaccel_ptr);
+  forward_ray_to_scene(query, raydesc, object, (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) ? ray.time() : 0.0f, feature_mask);
 
   return false;
 }
@@ -337,16 +364,7 @@ __forceinline bool intersect_instance(intel_ray_query_t& query, Ray& ray, Geomet
   raydesc.flags |= intel_ray_flags_cull_back_facing_triangles;
 #endif
 
-  uint32_t bvh_id = 0;
-  if (context->args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
-    float time = clamp(ray.time(),0.0f,1.0f);
-    uint32_t numTimeSegments = object->getMaxTimeSegments();
-    bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
-  }
-
-  intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) object->accelBuffer.getHWAccel(bvh_id);
-
-  intel_ray_query_forward_ray(query, raydesc, hwaccel_ptr);
+  forward_ray_to_scene(query, raydesc, object, (feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) ? ray.time() : 0.0f, feature_mask);
 
   return false;
 }
@@ -363,7 +381,7 @@ __forceinline bool intersect_primitive(intel_ray_query_t& query, Ray& ray, Scene
 
 #if defined(EMBREE_GEOMETRY_USER)
   if ((feature_mask & RTC_FEATURE_FLAG_USER_GEOMETRY) && (geom->getType() == Geometry::GTY_USER_GEOMETRY)) {
-    return intersect_user_geometry(query,ray,(UserGeometry*)geom, scenes, context, geomID, primID);
+    return intersect_user_geometry(query,ray,(UserGeometry*)geom, scenes, context, geomID, primID, feature_mask);
   }
 #endif
 
@@ -654,7 +672,7 @@ __forceinline void trav_loop(intel_ray_query_t& query, Ray& ray, Scene* scene, s
       else // if (candidate == TRIANGLE)
       {
         ray.tfar = t;
-        Vec3f Ng = intel_get_hit_triangle_normal(query, intel_hit_type_potential_hit);
+        Vec3f Ng = intel_get_hit_triangle_normal(query, intel_hit_type_potential_hit, ray.time(), feature_mask);
         Hit hit(context->user,geomID,primID,Vec2f(uv.x(),uv.y()),Ng);
         if (invokeTriangleIntersectionFilter(query, geom, bvh_level, ray, hit, context, feature_mask))
           break; // shadow rays break at first hit
@@ -713,20 +731,41 @@ SYCL_EXTERNAL __attribute__((always_inline)) void rtcIntersectRTHW(sycl::global_
      raydesc.flags |= intel_ray_flags_force_non_opaque;
 
   uint32_t bvh_id = 0;
+  const bool mblur_build = args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR && scene->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
+  float time = 0.0f;
   if (args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
-    float time = clamp(ray.time(),0.0f,1.0f);
-    uint32_t numTimeSegments = scene->getMaxTimeSegments();
-    bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
+    time = clamp(ray.time(),0.0f,1.0f);
+    /* with a hardware mblur BLVH (single accel holding motion nodes) the
+     * per-time-segment BLVH selection is only used as a fallback when the
+     * builder did not emit a mblur build (mblur_build == false keeps the
+     * legacy per-segment behavior) */
+    if (!mblur_build) {
+      uint32_t numTimeSegments = scene->getMaxTimeSegments();
+      bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
+    }
   }
 
   intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) scene->accelBuffer.getHWAccel(bvh_id);
-  
-  intel_ray_query_t query = intel_ray_query_init(raydesc, hwaccel_ptr);
-  intel_ray_query_start_traversal(query);
-  intel_ray_query_sync(query);
-  
-  if (args->feature_mask & TRAV_LOOP_FEATURES) {
-    trav_loop(query,ray,scene,&context,args->feature_mask);
+
+  intel_ray_query_t query;
+  if (mblur_build) {
+    intel_ray_mblur_desc_t mblur_raydesc = make_mblur_raydesc(raydesc, time);
+    query = intel_ray_query_init_mblur(mblur_raydesc, hwaccel_ptr);
+    intel_ray_query_start_traversal(query);
+    intel_ray_query_sync(query);
+
+    if (args->feature_mask & TRAV_LOOP_FEATURES) {
+      trav_loop(query,ray,scene,&context,args->feature_mask);
+    }
+  } else {
+    query = intel_ray_query_init(raydesc, hwaccel_ptr);
+    intel_ray_query_start_traversal(query);
+    intel_ray_query_sync(query);
+
+    if (args->feature_mask & TRAV_LOOP_FEATURES) {
+      trav_loop(query,ray,scene,&context,args->feature_mask);
+    }
   }
 
   bool valid = intel_has_committed_hit(query);
@@ -771,7 +810,7 @@ SYCL_EXTERNAL __attribute__((always_inline)) void rtcIntersectRTHW(sycl::global_
 
     /* calculate geometry normal for hardware accelerated triangles */
     if (intel_get_hit_candidate(query, intel_hit_type_committed_hit) == intel_candidate_type_triangle)
-      ray.Ng = intel_get_hit_triangle_normal(query, intel_hit_type_committed_hit);
+      ray.Ng = intel_get_hit_triangle_normal(query, intel_hit_type_committed_hit, ray.time(), args->feature_mask);
 
     rayhit_i->hit.Ng_x = ray.Ng.x;
     rayhit_i->hit.Ng_y = ray.Ng.y;
@@ -815,20 +854,41 @@ SYCL_EXTERNAL __attribute__((always_inline)) void rtcOccludedRTHW(sycl::global_p
      raydesc.flags |= intel_ray_flags_force_non_opaque;
 
   uint32_t bvh_id = 0;
+  const bool mblur_build = args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR && scene->accelBuffer.hasMotionBlur() &&
+    (intel_get_raytracing_ext_flag() & intel_raytracing_ext_flag_motion_blur);
+  float time = 0.0f;
   if (args->feature_mask & RTC_FEATURE_FLAG_MOTION_BLUR) {
-    float time = clamp(ray.time(),0.0f,1.0f);
-    uint32_t numTimeSegments = scene->getMaxTimeSegments();
-    bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
+    time = clamp(ray.time(),0.0f,1.0f);
+    /* with a hardware mblur BLVH (single accel holding motion nodes) the
+     * per-time-segment BLVH selection is only used as a fallback when the
+     * builder did not emit a mblur build (mblur_build == false keeps the
+     * legacy per-segment behavior) */
+    if (!mblur_build) {
+      uint32_t numTimeSegments = scene->getMaxTimeSegments();
+      bvh_id = (uint32_t) clamp(uint32_t(numTimeSegments*time), 0u, numTimeSegments-1);
+    }
   }
 
   intel_raytracing_acceleration_structure_t hwaccel_ptr = (intel_raytracing_acceleration_structure_t) scene->accelBuffer.getHWAccel(bvh_id);
 
-  intel_ray_query_t query = intel_ray_query_init(raydesc, hwaccel_ptr);
-  intel_ray_query_start_traversal(query);
-  intel_ray_query_sync(query);
+  intel_ray_query_t query;
+  if (mblur_build) {
+    intel_ray_mblur_desc_t mblur_raydesc = make_mblur_raydesc(raydesc, time);
+    query = intel_ray_query_init_mblur(mblur_raydesc, hwaccel_ptr);
+    intel_ray_query_start_traversal(query);
+    intel_ray_query_sync(query);
 
-  if (args->feature_mask & TRAV_LOOP_FEATURES) {
-    trav_loop(query,ray,scene,&context,args->feature_mask);
+    if (args->feature_mask & TRAV_LOOP_FEATURES) {
+      trav_loop(query,ray,scene,&context,args->feature_mask);
+    }
+  } else {
+    query = intel_ray_query_init(raydesc, hwaccel_ptr);
+    intel_ray_query_start_traversal(query);
+    intel_ray_query_sync(query);
+
+    if (args->feature_mask & TRAV_LOOP_FEATURES) {
+      trav_loop(query,ray,scene,&context,args->feature_mask);
+    }
   }
   
   if (intel_has_committed_hit(query))
