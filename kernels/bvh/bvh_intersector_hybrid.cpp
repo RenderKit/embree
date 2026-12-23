@@ -54,6 +54,7 @@ namespace embree
       /* load the ray into SIMD registers */
       TravRay<N,robust> tray1;
       tray1.template init<K>(k, tray.org, tray.dir, tray.rdir, tray.nearXYZ, tray.tnear[k], tray.tfar[k]);
+      const float ray_time = ray.time()[k];
 
       /* pop loop */
       while (true) pop:
@@ -73,7 +74,7 @@ namespace embree
           /* intersect node */
           size_t mask; vfloat<N> tNear;
           STAT3(normal.trav_nodes, 1, 1, 1);
-          bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray1, ray.time()[k], tNear, mask);
+          bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray1, ray_time, tNear, mask);
           if (unlikely(!nodeIntersected)) { STAT3(normal.trav_nodes,-1,-1,-1); break; }
 
           /* if no child is hit, pop next node */
@@ -551,6 +552,7 @@ namespace embree
         /* load the ray into SIMD registers */
         TravRay<N,robust> tray1;
         tray1.template init<K>(k, tray.org, tray.dir, tray.rdir, tray.nearXYZ, tray.tnear[k], tray.tfar[k]);
+        const float ray_time = ray.time()[k];
 
 	/* pop loop */
 	while (true) pop:
@@ -566,7 +568,7 @@ namespace embree
             /* intersect node */
             size_t mask; vfloat<N> tNear;
             STAT3(shadow.trav_nodes, 1, 1, 1);
-            bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray1, ray.time()[k], tNear, mask);
+            bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray1, ray_time, tNear, mask);
             if (unlikely(!nodeIntersected)) { STAT3(shadow.trav_nodes,-1,-1,-1); break; }
 
             /* if no child is hit, pop next node */
