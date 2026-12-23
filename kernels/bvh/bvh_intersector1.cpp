@@ -63,7 +63,15 @@ namespace embree
 
       /* load the ray into SIMD registers */
       TravRay<N,robust> tray(ray.org, ray.dir, max(ray.tnear(), 0.0f), max(ray.tfar, 0.0f));
+#if defined(_MSC_VER)
+      /* Workaround for MSVC 19.52 register allocation bug: prevent sinking
+       * &ray.time() back into the downtraversal loop where its base register
+       * can be clobbered without reload on the loop backedge. */
+      volatile float ray_time_tmp = ray.time();
+      const float ray_time = ray_time_tmp;
+#else
       const float ray_time = ray.time();
+#endif
 
       /* initialize the node traverser */
       BVHNNodeTraverser1Hit<N, types> nodeTraverser;
@@ -150,7 +158,15 @@ namespace embree
 
       /* load the ray into SIMD registers */
       TravRay<N,robust> tray(ray.org, ray.dir, max(ray.tnear(), 0.0f), max(ray.tfar, 0.0f));
+#if defined(_MSC_VER)
+      /* Workaround for MSVC 19.52 register allocation bug: prevent sinking
+       * &ray.time() back into the downtraversal loop where its base register
+       * can be clobbered without reload on the loop backedge. */
+      volatile float ray_time_tmp = ray.time();
+      const float ray_time = ray_time_tmp;
+#else
       const float ray_time = ray.time();
+#endif
 
       /* initialize the node traverser */
       BVHNNodeTraverser1Hit<N, types> nodeTraverser;

@@ -54,7 +54,15 @@ namespace embree
       /* load the ray into SIMD registers */
       TravRay<N,robust> tray1;
       tray1.template init<K>(k, tray.org, tray.dir, tray.rdir, tray.nearXYZ, tray.tnear[k], tray.tfar[k]);
+#if defined(_MSC_VER)
+      /* Workaround for MSVC 19.52 register allocation bug: prevent sinking
+       * &ray.time()[k] back into the downtraversal loop where its base
+       * register can be clobbered without reload on the loop backedge. */
+      volatile float ray_time_tmp = ray.time()[k];
+      const float ray_time = ray_time_tmp;
+#else
       const float ray_time = ray.time()[k];
+#endif
 
       /* pop loop */
       while (true) pop:
@@ -552,7 +560,15 @@ namespace embree
         /* load the ray into SIMD registers */
         TravRay<N,robust> tray1;
         tray1.template init<K>(k, tray.org, tray.dir, tray.rdir, tray.nearXYZ, tray.tnear[k], tray.tfar[k]);
+#if defined(_MSC_VER)
+        /* Workaround for MSVC 19.52 register allocation bug: prevent sinking
+         * &ray.time()[k] back into the downtraversal loop where its base
+         * register can be clobbered without reload on the loop backedge. */
+        volatile float ray_time_tmp = ray.time()[k];
+        const float ray_time = ray_time_tmp;
+#else
         const float ray_time = ray.time()[k];
+#endif
 
 	/* pop loop */
 	while (true) pop:
