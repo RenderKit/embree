@@ -63,6 +63,15 @@ namespace embree
 
       /* load the ray into SIMD registers */
       TravRay<N,robust> tray(ray.org, ray.dir, max(ray.tnear(), 0.0f), max(ray.tfar, 0.0f));
+#if defined(_MSC_VER)
+      /* Workaround for MSVC 19.52 register allocation bug: prevent sinking
+       * &ray.time() back into the downtraversal loop where its base register
+       * can be clobbered without reload on the loop backedge. */
+      volatile float ray_time_tmp = ray.time();
+      const float ray_time = ray_time_tmp;
+#else
+      const float ray_time = ray.time();
+#endif
 
       /* initialize the node traverser */
       BVHNNodeTraverser1Hit<N, types> nodeTraverser;
@@ -85,7 +94,7 @@ namespace embree
           /* intersect node */
           size_t mask; vfloat<N> tNear;
           STAT3(normal.trav_nodes,1,1,1);
-          bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray, ray.time(), tNear, mask);
+          bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray, ray_time, tNear, mask);
           if (unlikely(!nodeIntersected)) { STAT3(normal.trav_nodes,-1,-1,-1); break; }
 
           /* if no child is hit, pop next node */
@@ -149,6 +158,15 @@ namespace embree
 
       /* load the ray into SIMD registers */
       TravRay<N,robust> tray(ray.org, ray.dir, max(ray.tnear(), 0.0f), max(ray.tfar, 0.0f));
+#if defined(_MSC_VER)
+      /* Workaround for MSVC 19.52 register allocation bug: prevent sinking
+       * &ray.time() back into the downtraversal loop where its base register
+       * can be clobbered without reload on the loop backedge. */
+      volatile float ray_time_tmp = ray.time();
+      const float ray_time = ray_time_tmp;
+#else
+      const float ray_time = ray.time();
+#endif
 
       /* initialize the node traverser */
       BVHNNodeTraverser1Hit<N, types> nodeTraverser;
@@ -167,7 +185,7 @@ namespace embree
           /* intersect node */
           size_t mask; vfloat<N> tNear;
           STAT3(shadow.trav_nodes,1,1,1);
-          bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray, ray.time(), tNear, mask);
+          bool nodeIntersected = BVHNNodeIntersector1<N, types, robust>::intersect(cur, tray, ray_time, tNear, mask);
           if (unlikely(!nodeIntersected)) { STAT3(shadow.trav_nodes,-1,-1,-1); break; }
 
           /* if no child is hit, pop next node */
