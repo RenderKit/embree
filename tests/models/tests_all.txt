@@ -61,6 +61,8 @@ msmblur/linear_instance_linear_triangle.ecs
 points/points.ecs
 
 quaternion_motion_blur/quaternion_quad.ecs
+quaternion_motion_blur/quaternion_small_swing.ecs
+quaternion_motion_blur/quaternion_double_cover.ecs
 
 subdiv/subdiv0.ecs
 subdiv/subdiv1.ecs

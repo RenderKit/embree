@@ -273,6 +273,7 @@ namespace embree
                                 float tmax)
   {
     BBox3fa delta(Vec3fa(0.f), Vec3fa(0.f));
+    float nlerpError = 0.f;
     float roots[32];
     unsigned int maxNumRoots = 32;
     unsigned int numRoots;
@@ -289,6 +290,9 @@ namespace embree
       Vec3fa p1(ii == 0 ? obbox1.lower.x : obbox1.upper.x,
                 jj == 0 ? obbox1.lower.y : obbox1.upper.y,
                 kk == 0 ? obbox1.lower.z : obbox1.upper.z);
+
+      nlerpError = std::max(nlerpError,
+        motionDerivCoeffs.nlerpRotationErrorBound(xfm0, xfm1, p0, p1));
 
       // get extrema of motion of bounding box corner for each dimension
       for (int dim = 0; dim < 3; ++dim)
@@ -313,6 +317,11 @@ namespace embree
       }
     }
 
+    // The roots model SLerp, while the evaluated transform may use NLerp.
+    // Allow one error for the extremum shift and one for evaluating at the
+    // SLerp root instead of the NLerp extremum.
+    delta.lower -= Vec3fa(2.f*nlerpError);
+    delta.upper += Vec3fa(2.f*nlerpError);
     return delta;
   }
 
