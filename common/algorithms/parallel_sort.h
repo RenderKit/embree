@@ -298,129 +298,276 @@ namespace embree
     }
     
   private:
-    
-    void tbbRadixIteration0(const Key shift, 
-                            const Ty* __restrict const src, 
-                            Ty* __restrict const dst, 
-                            const size_t threadIndex, const size_t threadCount)
+    static __forceinline size_t extractDigit(const Key key, const size_t pass)
     {
-      const size_t startID = (threadIndex+0)*N/threadCount;
-      const size_t endID   = (threadIndex+1)*N/threadCount;
-      
-      /* mask to extract some number of bits */
-      const Key mask = BUCKETS-1;
-      
-      /* count how many items go into the buckets */
-      for (size_t i=0; i<BUCKETS; i++)
-        radixCount[threadIndex][i] = 0;
-
-      /* iterate over src array and count buckets */
-      unsigned int * __restrict const count = radixCount[threadIndex];
-#if defined(__INTEL_COMPILER)
-#pragma nounroll      
-#endif
-      for (size_t i=startID; i<endID; i++) {
 #if defined(__64BIT__)
-        const size_t index = ((size_t)(Key)src[i] >> (size_t)shift) & (size_t)mask;
+      return ((size_t)key >> (pass * BITS)) & (size_t)(BUCKETS - 1);
 #else
-        const Key index = ((Key)src[i] >> shift) & mask;
+      return (size_t)((key >> (Key)(pass * BITS)) & (Key)(BUCKETS - 1));
 #endif
-        count[index]++;
-      }
     }
-    
-    void tbbRadixIteration1(const Key shift, 
-                            const Ty* __restrict const src, 
-                            Ty* __restrict const dst, 
-                            const size_t threadIndex, const size_t threadCount)
+
+    template<size_t PASSES>
+    static void localRadixSortLSD(Ty* const srcBuf,
+                                  Ty* const tmpBuf,
+                                  Ty* const finalDst,
+                                  const size_t len,
+                                  const size_t numPasses,
+                                  const bool* globalSkip)
     {
-      const size_t startID = (threadIndex+0)*N/threadCount;
-      const size_t endID   = (threadIndex+1)*N/threadCount;
-      
-      /* mask to extract some number of bits */
-      const Key mask = BUCKETS-1;
-      
-      /* calculate total number of items for each bucket */
-      __aligned(64) unsigned int total[BUCKETS];
-      /*
-      for (size_t i=0; i<BUCKETS; i++)
-        total[i] = 0;
-      */
-      for (size_t i=0; i<BUCKETS; i+=VSIZEX)
-        vintx::store(&total[i], zero);
-      
-      for (size_t i=0; i<threadCount; i++)
-      {
-        /*
-        for (size_t j=0; j<BUCKETS; j++)
-          total[j] += radixCount[i][j];
-        */
-        for (size_t j=0; j<BUCKETS; j+=VSIZEX)
-          vintx::store(&total[j], vintx::load(&total[j]) + vintx::load(&radixCount[i][j]));
+      size_t activePasses[PASSES];
+      size_t numActive = 0;
+      for (size_t p = 0; p < numPasses; p++) {
+        if (!globalSkip[p])
+          activePasses[numActive++] = p;
       }
-      
-      /* calculate start offset of each bucket */
-      __aligned(64) unsigned int offset[BUCKETS];
-      offset[0] = 0;
-      for (size_t i=1; i<BUCKETS; i++)    
-        offset[i] = offset[i-1] + total[i-1];
-      
-      /* calculate start offset of each bucket for this thread */
-      for (size_t i=0; i<threadIndex; i++)
-      {
-        /*
-        for (size_t j=0; j<BUCKETS; j++)
-          offset[j] += radixCount[i][j];
-        */
-        for (size_t j=0; j<BUCKETS; j+=VSIZEX)
-          vintx::store(&offset[j], vintx::load(&offset[j]) + vintx::load(&radixCount[i][j]));
+      if (numActive == 0) {
+        if (srcBuf != finalDst)
+          std::copy(srcBuf, srcBuf + len, finalDst);
+        return;
       }
-      
-      /* copy items into their buckets */
+
+      __aligned(64) unsigned int hist[PASSES][BUCKETS];
+      for (size_t a = 0; a < numActive; a++)
+        for (size_t b = 0; b < BUCKETS; b++)
+          hist[a][b] = 0;
+
+      /* branchless fused histogram for full PASSES or compacted active passes */
+      if (numActive == PASSES) {
+        for (size_t i = 0; i < len; i++) {
+          const Key key = (Key)srcBuf[i];
+          for (size_t p = 0; p < PASSES; p++)
+            hist[p][extractDigit(key, p)]++;
+        }
+      } else {
+        for (size_t i = 0; i < len; i++) {
+          const Key key = (Key)srcBuf[i];
+          for (size_t a = 0; a < numActive; a++)
+            hist[a][extractDigit(key, activePasses[a])]++;
+        }
+      }
+
+      Ty* curIn = srcBuf;
+      Ty* curOut = tmpBuf;
+      for (size_t a = 0; a < numActive; a++) {
+        const size_t pass = activePasses[a];
+
+        __aligned(64) unsigned int offset[BUCKETS];
+        unsigned int sum = 0;
+        bool singleBucket = false;
+        for (size_t b = 0; b < BUCKETS; b++) {
+          const unsigned int c = hist[a][b];
+          offset[b] = sum;
+          sum += c;
+          if (size_t(c) == len)
+            singleBucket = true;
+        }
+        if (singleBucket) continue;
+
+        const Ty* __restrict const inPtr = curIn;
+        Ty* __restrict const outPtr = curOut;
 #if defined(__INTEL_COMPILER)
 #pragma nounroll
 #endif
-      for (size_t i=startID; i<endID; i++) {
-        const Ty elt = src[i];
-#if defined(__64BIT__)
-        const size_t index = ((size_t)(Key)src[i] >> (size_t)shift) & (size_t)mask;
-#else
-        const size_t index = ((Key)src[i] >> shift) & mask;
+        for (size_t i = 0; i < len; i++) {
+          const Ty elt = inPtr[i];
+          outPtr[offset[extractDigit((Key)elt, pass)]++] = elt;
+        }
+        std::swap(curIn, curOut);
+      }
+
+      if (curIn != finalDst)
+        std::copy(curIn, curIn + len, finalDst);
+    }
+
+    template<size_t PASSES>
+    void parallelRadixSortRange(Ty* const srcBuf,
+                                Ty* const tmpBuf,
+                                Ty* const finalDst,
+                                const size_t len,
+                                const size_t numTasks,
+                                const size_t numPasses,
+                                const bool* parentSkip,
+                                affinity_partitioner& ap)
+    {
+      if (len == 0) return;
+
+      /* compute fused histogram for remaining passes in one parallel read */
+      parallel_for_affinity(numTasks, [&](size_t threadIndex) {
+        const size_t startID = (threadIndex + 0) * len / numTasks;
+        const size_t endID   = (threadIndex + 1) * len / numTasks;
+
+        __aligned(64) unsigned int localCount[PASSES][BUCKETS];
+        for (size_t p = 0; p < numPasses; p++) {
+          if (parentSkip[p]) continue;
+          for (size_t b = 0; b < BUCKETS; b++)
+            localCount[p][b] = 0;
+        }
+
+        const Ty* __restrict const inPtr = srcBuf;
+        if (numPasses == PASSES) {
+          for (size_t i = startID; i < endID; i++) {
+            const Key key = (Key)inPtr[i];
+            for (size_t p = 0; p < PASSES; p++)
+              localCount[p][extractDigit(key, p)]++;
+          }
+        } else {
+          size_t activePasses[PASSES];
+          size_t numActive = 0;
+          for (size_t p = 0; p < numPasses; p++) {
+            if (!parentSkip[p])
+              activePasses[numActive++] = p;
+          }
+          for (size_t i = startID; i < endID; i++) {
+            const Key key = (Key)inPtr[i];
+            for (size_t a = 0; a < numActive; a++)
+              localCount[activePasses[a]][extractDigit(key, activePasses[a])]++;
+          }
+        }
+
+        for (size_t p = 0; p < numPasses; p++) {
+          if (!parentSkip[p])
+            std::copy(localCount[p], localCount[p] + BUCKETS, radixCount[p * numTasks + threadIndex]);
+        }
+      }, ap);
+
+      /* compute global bucket totals and detect constant passes */
+      bool skipPass[PASSES];
+      for (size_t p = 0; p < PASSES; p++)
+        skipPass[p] = true;
+
+      size_t msbPass = PASSES;
+      for (size_t p = 0; p < numPasses; p++) {
+        if (parentSkip[p]) continue;
+        bool singleBucket = false;
+        for (size_t b = 0; b < BUCKETS; b++) {
+          unsigned int bTotal = 0;
+          for (size_t t = 0; t < numTasks; t++)
+            bTotal += radixCount[p * numTasks + t][b];
+          if (size_t(bTotal) == len)
+            singleBucket = true;
+        }
+        skipPass[p] = singleBucket;
+        if (!singleBucket)
+          msbPass = p;
+      }
+
+      if (msbPass == PASSES) {
+        if (srcBuf != finalDst) {
+          parallel_for_affinity(numTasks, [&](size_t threadIndex) {
+            const size_t startID = (threadIndex + 0) * len / numTasks;
+            const size_t endID   = (threadIndex + 1) * len / numTasks;
+            std::copy(srcBuf + startID, srcBuf + endID, finalDst + startID);
+          }, ap);
+        }
+        return;
+      }
+
+      /* prefix-sum per-thread offsets for the highest active byte */
+      unsigned int bucketStart[BUCKETS];
+      unsigned int bucketCount[BUCKETS];
+      unsigned int sum = 0;
+      for (size_t b = 0; b < BUCKETS; b++) {
+        bucketStart[b] = sum;
+        unsigned int bTotal = 0;
+        for (size_t t = 0; t < numTasks; t++) {
+          const unsigned int c = radixCount[msbPass * numTasks + t][b];
+          radixCount[msbPass * numTasks + t][b] = sum;
+          sum += c;
+          bTotal += c;
+        }
+        bucketCount[b] = bTotal;
+      }
+
+      /* stable MSB partition: srcBuf -> tmpBuf (reuses fused histogram directly) */
+      parallel_for_affinity(numTasks, [&](size_t threadIndex) {
+        const size_t startID = (threadIndex + 0) * len / numTasks;
+        const size_t endID   = (threadIndex + 1) * len / numTasks;
+
+        __aligned(64) unsigned int offset[BUCKETS];
+        std::copy(radixCount[msbPass * numTasks + threadIndex],
+                  radixCount[msbPass * numTasks + threadIndex] + BUCKETS,
+                  offset);
+
+        const Ty* __restrict const inPtr = srcBuf;
+        Ty* __restrict const outPtr = tmpBuf;
+#if defined(__INTEL_COMPILER)
+#pragma nounroll
 #endif
-        dst[offset[index]++] = elt;
+        for (size_t i = startID; i < endID; i++) {
+          const Ty elt = inPtr[i];
+          outPtr[offset[extractDigit((Key)elt, msbPass)]++] = elt;
+        }
+      }, ap);
+
+      bool hasLowerActive = false;
+      for (size_t p = 0; p < msbPass; p++)
+        hasLowerActive |= !skipPass[p];
+
+      if (!hasLowerActive) {
+        if (tmpBuf != finalDst) {
+          parallel_for_affinity(numTasks, [&](size_t threadIndex) {
+            const size_t startID = (threadIndex + 0) * len / numTasks;
+            const size_t endID   = (threadIndex + 1) * len / numTasks;
+            std::copy(tmpBuf + startID, tmpBuf + endID, finalDst + startID);
+          }, ap);
+        }
+        return;
+      }
+
+      /* sort small buckets in parallel inside L1/L2 cache; recurse on skewed large buckets */
+      const size_t largeThreshold = max(size_t(16384), N / numTasks);
+      size_t smallBuckets[BUCKETS];
+      size_t numSmall = 0;
+      for (size_t b = 0; b < BUCKETS; b++) {
+        const size_t cnt = bucketCount[b];
+        if (cnt == 0) continue;
+        if (cnt == 1) {
+          if (tmpBuf != finalDst)
+            finalDst[bucketStart[b]] = tmpBuf[bucketStart[b]];
+        } else if (cnt <= largeThreshold) {
+          smallBuckets[numSmall++] = b;
+        }
+      }
+
+      if (numSmall > 0) {
+        parallel_for(numSmall, [&](size_t idx) {
+          const size_t b = smallBuckets[idx];
+          const size_t start = bucketStart[b];
+          const size_t cnt = bucketCount[b];
+          localRadixSortLSD<PASSES>(tmpBuf + start, srcBuf + start, finalDst + start, cnt, msbPass, skipPass);
+        });
+      }
+
+      for (size_t b = 0; b < BUCKETS; b++) {
+        const size_t cnt = bucketCount[b];
+        if (cnt > largeThreshold) {
+          const size_t start = bucketStart[b];
+          parallelRadixSortRange<PASSES>(tmpBuf + start, srcBuf + start, finalDst + start, cnt, numTasks, msbPass, skipPass, ap);
+        }
       }
     }
-    
-    void tbbRadixIteration(const Key shift, const bool last,
-                           const Ty* __restrict src, Ty* __restrict dst,
-                           const size_t numTasks)
+
+    template<size_t PASSES>
+    void tbbRadixSortPasses(const size_t numTasks)
     {
+      const bool noGlobalSkip[PASSES] = {};
+      if (numTasks == 1) {
+        localRadixSortLSD<PASSES>(src, tmp, src, N, PASSES, noGlobalSkip);
+        return;
+      }
+
+      radixCount = (TyRadixCount*) alignedMalloc(PASSES * numTasks * sizeof(TyRadixCount), 64);
       affinity_partitioner ap;
-      parallel_for_affinity(numTasks,[&] (size_t taskIndex) { tbbRadixIteration0(shift,src,dst,taskIndex,numTasks); },ap);
-      parallel_for_affinity(numTasks,[&] (size_t taskIndex) { tbbRadixIteration1(shift,src,dst,taskIndex,numTasks); },ap);
+      parallelRadixSortRange<PASSES>(src, tmp, src, N, numTasks, PASSES, noGlobalSkip, ap);
     }
-    
+
     void tbbRadixSort(const size_t numTasks)
     {
-      radixCount = (TyRadixCount*) alignedMalloc(MAX_TASKS*sizeof(TyRadixCount),64);
-      
-      if (sizeof(Key) == sizeof(uint32_t)) {
-        tbbRadixIteration(0*BITS,0,src,tmp,numTasks);
-        tbbRadixIteration(1*BITS,0,tmp,src,numTasks);
-        tbbRadixIteration(2*BITS,0,src,tmp,numTasks);
-        tbbRadixIteration(3*BITS,1,tmp,src,numTasks);
-      }
+      if (sizeof(Key) == sizeof(uint32_t))
+        tbbRadixSortPasses<4>(numTasks);
       else if (sizeof(Key) == sizeof(uint64_t))
-      {
-        tbbRadixIteration(0*BITS,0,src,tmp,numTasks);
-        tbbRadixIteration(1*BITS,0,tmp,src,numTasks);
-        tbbRadixIteration(2*BITS,0,src,tmp,numTasks);
-        tbbRadixIteration(3*BITS,0,tmp,src,numTasks);
-        tbbRadixIteration(4*BITS,0,src,tmp,numTasks);
-        tbbRadixIteration(5*BITS,0,tmp,src,numTasks);
-        tbbRadixIteration(6*BITS,0,src,tmp,numTasks);
-        tbbRadixIteration(7*BITS,1,tmp,src,numTasks);
-      }
+        tbbRadixSortPasses<8>(numTasks);
     }
     
   private:
