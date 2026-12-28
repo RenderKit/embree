@@ -325,3 +325,20 @@ ze_result_t ZeWrapper::zeRTASParallelOperationJoinExt(ze_rtas_parallel_operation
   
   return zeRTASParallelOperationJoinExtInternal(hParallelOperation);
 }
+
+bool ZeWrapper::rayQuerySupported(ze_device_handle_t hDevice)
+{
+  ze_device_raytracing_ext_properties_t raytracing_properties;
+  memset(&raytracing_properties, 0, sizeof(raytracing_properties));
+  raytracing_properties.stype = ZE_STRUCTURE_TYPE_DEVICE_RAYTRACING_EXT_PROPERTIES;
+
+  ze_device_module_properties_t module_properties;
+  memset(&module_properties, 0, sizeof(module_properties));
+  module_properties.stype = ZE_STRUCTURE_TYPE_DEVICE_MODULE_PROPERTIES;
+  module_properties.pNext = &raytracing_properties;
+
+  if (zeDeviceGetModuleProperties(hDevice, &module_properties) != ZE_RESULT_SUCCESS)
+    return false;
+
+  return (raytracing_properties.flags & ZE_DEVICE_RAYTRACING_EXT_FLAG_RAYQUERY) != 0;
+}

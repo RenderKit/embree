@@ -128,23 +128,7 @@ namespace embree
 
     /* check if ray queries are supported */
     ze_device_handle_t hDevice = sycl::get_native<sycl::backend::ext_oneapi_level_zero>(sycl_device);
-    
-    /* check if ray tracing hardware is supported */
-    ze_device_raytracing_ext_properties_t raytracing_properties;
-    memset(&raytracing_properties,0,sizeof(raytracing_properties));
-    raytracing_properties.stype = ZE_STRUCTURE_TYPE_DEVICE_RAYTRACING_EXT_PROPERTIES;
-    raytracing_properties.pNext = nullptr;
-    
-    ze_device_module_properties_t module_properties;
-    memset(&module_properties,0,sizeof(module_properties));
-    module_properties.stype = ZE_STRUCTURE_TYPE_DEVICE_MODULE_PROPERTIES;
-    module_properties.pNext = &raytracing_properties;
-    
-    result = ZeWrapper::zeDeviceGetModuleProperties(hDevice, &module_properties);
-    if (result != ZE_RESULT_SUCCESS) return -1;
-    
-    const bool rayQuerySupported = raytracing_properties.flags & ZE_DEVICE_RAYTRACING_EXT_FLAG_RAYQUERY;
-    if (!rayQuerySupported)
+    if (!ZeWrapper::rayQuerySupported(hDevice))
       return -1;
 
     return sycl_device.get_info<sycl::info::device::max_compute_units>();
